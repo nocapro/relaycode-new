@@ -3,6 +3,8 @@ import { Text, useApp, useInput } from 'ink';
 import { useInitStore } from '../stores/init.store';
 import { useAppStore } from '../stores/app.store';
 import { InitService } from '../services/init.service';
+import { useViewStore } from '../stores/view.store';
+import { OVERLAYS } from '../constants/view.constants';
 
 export const useInitializationScreen = () => {
     const phase = useInitStore(s => s.phase);
@@ -10,6 +12,7 @@ export const useInitializationScreen = () => {
     const gitInitChoice = useInitStore(s => s.gitInitChoice);
     const actions = useInitStore(s => s.actions);
     const showDashboardScreen = useAppStore(s => s.actions.showDashboardScreen);
+    const setActiveOverlay = useViewStore(s => s.actions.setActiveOverlay);
     const { exit } = useApp();
 
     useInput((input, key) => {
@@ -25,9 +28,12 @@ export const useInitializationScreen = () => {
             } else if (input.toLowerCase() === 's') {
                 actions.setInteractiveChoice('share');
             }
-        } else if (phase === 'FINALIZE') {
+        } else if (phase === 'FINALIZE' || phase === 'ALREADY_INITIALIZED') {
             if (input.toLowerCase() === 'w') {
                 showDashboardScreen();
+            }
+            if (input.toLowerCase() === 'l') {
+                setActiveOverlay(OVERLAYS.LOG);
             }
             if (input.toLowerCase() === 'q') {
                 exit();
@@ -40,31 +46,34 @@ export const useInitializationScreen = () => {
     }, []);
 
     useEffect(() => {
-        if (phase === 'GIT_INIT_PROMPT' && gitInitChoice !== null) {
-            // In a real flow, the service would handle git init. Here we just move on.
-            actions.setPhase('CONFIGURE');
-        }
-    }, [gitInitChoice, phase, actions]);
-
-    useEffect(() => {
-        if (phase === 'INTERACTIVE' && interactiveChoice !== null) {
+        if (gitInitChoice !== null) {
             InitService.resumeInitializationProcess();
         }
-    }, [interactiveChoice, phase]);
+    }, [gitInitChoice]);
+
+    useEffect(() => {
+        if (interactiveChoice !== null) {
+            InitService.resumeInitializationProcess();
+        }
+    }, [interactiveChoice]);
 
     const {
         analyzeTasks,
         configureTasks,
         projectId,
+        configFound,
+        gitignoreFound,
+        gitInitialized,
     } = useInitStore();
 
     let footerText;
     switch (phase) {
         case 'ANALYZE': footerText = 'This utility will configure relaycode for your project.'; break;
         case 'CONFIGURE': footerText = 'Applying configuration based on project analysis...'; break;
-        case 'GIT_INIT_PROMPT': footerText = <Text>(<Text color="cyan" bold>I</Text>)nitialize new repository · (<Text color="cyan" bold>Enter</Text>) Ignore (default)</Text>; break;
-        case 'INTERACTIVE': footerText = <Text>(<Text color="cyan" bold>Enter</Text>) No, ignore it (default)      (<Text color="cyan" bold>S</Text>) Yes, share it</Text>; break;
-        case 'FINALIZE': footerText = <Text>(<Text color="cyan" bold>W</Text>)atch for Patches · (<Text color="cyan" bold>L</Text>)View Logs · (<Text color="cyan" bold>Q</Text>)uit</Text>; break;
+        case 'GIT_INIT_PROMPT': footerText = <Text>(<Text bold>Enter</Text>) Ignore (default)      (<Text bold>I</Text>) Initialize repository</Text>; break;
+        case 'INTERACTIVE': footerText = <Text>(<Text bold>Enter</Text>) No, ignore it (default)      (<Text bold>S</Text>) Yes, share it</Text>; break;
+        case 'FINALIZE': footerText = <Text>(<Text bold>W</Text>)atch for Patches · (<Text bold>L</Text>)View Logs · (<Text bold>Q</Text>)uit</Text>; break;
+        case 'ALREADY_INITIALIZED': footerText = <Text>(<Text bold>W</Text>)atch for Patches · (<Text bold>L</Text>)View Logs · (<Text bold>Q</Text>)uit</Text>; break;
     }
 
     return {
@@ -73,6 +82,9 @@ export const useInitializationScreen = () => {
         configureTasks,
         interactiveChoice,
         projectId,
+        configFound,
+        gitignoreFound,
+        gitInitialized,
         footerText,
     };
 };

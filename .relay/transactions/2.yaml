@@ -1,0 +1,692 @@
+uuid: f1dd5f7e-52b1-47a3-b09b-449e75529f79
+projectId: relaycode-new
+createdAt: '2025-09-29T12:44:11.131Z'
+gitCommitMsg: >-
+  fix(types): resolve TypeScript errors in debug menu and services
+
+  Corrects two TypeScript compilation errors: 1.  In `useDebugMenu.tsx`, the
+  `setAnalysisResults` action was missing the `configFound` argument. This has
+  been added to align with the action's signature. 2.  In
+  `clipboard.service.ts`, the `copySystemPrompt` function's signature was
+  updated to accept `string | null` for the `projectId` parameter, resolving a
+  type conflict with its usage in `init.service.ts`.
+promptSummary: >-
+  The user provided TypeScript errors that needed fixing. One was a missing
+  function argument and the other was a type mismatch.
+reasoning:
+  - >-
+    I've identified and fixed the two TypeScript errors. The first was a missing
+    argument in a function call within the debug menu, and the second was a type
+    mismatch when calling the `copySystemPrompt` service.
+  - '### Step 1: Fix Debug Menu Action'
+  - >-
+    The `setAnalysisResults` action was called with one fewer argument than
+    required. I'll add the missing `configFound` argument to correct the call in
+    `useDebugMenu.tsx`.
+  - '### Step 2: Correct Clipboard Service Type Signature'
+  - >-
+    The `copySystemPrompt` function expected a `string | undefined` but was
+    being passed a `string | null`. I will update the function signature in
+    `clipboard.service.ts` to correctly handle `null` values, which resolves the
+    type error where it's called in `init.service.ts`.
+operations:
+  - type: write
+    path: src/hooks/useDebugMenu.tsx
+    content: >+
+      --- src/hooks/useDebugMenu.tsx
+
+      +++ src/hooks/useDebugMenu.tsx
+
+      @@ -98,7 +98,7 @@
+                   action: () => {
+                       initActions.resetInit();
+                       initActions.setTasks(INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS);
+      -                initActions.setAnalysisResults('relaycode-tui', true,
+      false);
+
+      +                initActions.setAnalysisResults('relaycode-tui', true,
+      false, false);
+                       initActions.setPhase('GIT_INIT_PROMPT');
+                       appActions.showInitScreen();
+                   },
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/clipboard.service.ts
+    content: |+
+      --- src/services/clipboard.service.ts
+      +++ src/services/clipboard.service.ts
+      @@ -51,7 +51,7 @@
+       
+       import { getSystemPrompt } from './prompt.service';
+       
+      -const copySystemPrompt = async (projectId?: string) => {
+      +const copySystemPrompt = async (projectId?: string | null) => {
+           try {
+               const id = projectId || useInitStore.getState().projectId;
+               if (!id) throw new Error('Project ID not available to generate system prompt.');
+
+    patchStrategy: standard-diff
+snapshot:
+  src/hooks/useDebugMenu.tsx: >-
+    import { useState } from 'react';
+
+    import { useAppStore } from '../stores/app.store';
+
+    import { useViewStore } from '../stores/view.store';
+
+    import { useDashboardStore } from '../stores/dashboard.store';
+
+    import { useReviewStore } from '../stores/review.store';
+
+    import { useDetailStore } from '../stores/detail.store';
+
+    import { useHistoryStore } from '../stores/history.store';
+
+    import { useInitStore } from '../stores/init.store';
+
+    import { useNotificationStore } from '../stores/notification.store';
+
+    import { useCommitStore } from '../stores/commit.store';
+
+    import { useCopyStore } from '../stores/copy.store';
+
+    import { CopyService } from '../services/copy.service';
+
+    import type { MenuItem } from '../types/debug.types';
+
+    import { useTransactionStore, selectTransactionsByStatus } from
+    '../stores/transaction.store';
+
+    import { ClipboardService } from '../services/clipboard.service';
+
+    import { INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS } from
+    '../constants/init.constants';
+
+    import { UI_CONFIG } from '../config/ui.config';
+
+    import { OVERLAYS } from '../constants/view.constants';
+
+    import { useViewport } from './useViewport';
+
+    import { useListNavigator } from './useListNavigator';
+
+    export type { MenuItem } from '../types/debug.types';
+
+
+    const useDebugMenuActions = () => {
+        const { actions: appActions } = useAppStore();
+        const { actions: initActions } = useInitStore();
+        const { actions: notificationActions } = useNotificationStore();
+        const { actions: commitActions } = useCommitStore();
+        const { actions: dashboardActions } = useDashboardStore();
+        const { actions: reviewActions } = useReviewStore();
+        const { actions: detailActions } = useDetailStore();
+        const { actions: historyActions } = useHistoryStore();
+
+        const menuItems: MenuItem[] = [
+            {
+                title: 'Simulate Pasting Valid Patch',
+                action: () => ClipboardService.processClipboardContent(true),
+            },
+            {
+                title: 'Simulate Pasting Invalid Text',
+                action: () => ClipboardService.processClipboardContent(false),
+            },
+            {
+                title: 'View Debug Log',
+                action: () => useViewStore.getState().actions.setActiveOverlay(OVERLAYS.LOG),
+            },
+            {
+                title: 'Show Success Notification',
+                action: () => notificationActions.show({
+                    type: 'success',
+                    title: 'Operation Successful',
+                    message: 'The requested operation completed without errors.',
+                }),
+            },
+            {
+                title: 'Show Error Notification',
+                action: () => notificationActions.show({
+                    type: 'error',
+                    title: 'Operation Failed',
+                    message: 'An unexpected error occurred. Check the debug log for details.',
+                }),
+            },
+            {
+                title: 'Show Info Notification',
+                action: () => notificationActions.show({
+                    type: 'info',
+                    title: 'Information',
+                    message: 'This is an informational message for the user.',
+                }),
+            },
+            {
+                title: 'Show Warning Notification',
+                action: () => notificationActions.show({
+                    type: 'warning',
+                    title: 'Warning',
+                    message: 'This action may have unintended side effects.',
+                }),
+            },
+            {
+                title: 'Splash Screen',
+                action: () => appActions.showSplashScreen(),
+            },
+            {
+                title: 'Splash Screen: Update Failed',
+                action: () => {
+                    appActions.setSplashScreenDebugState('update-failed');
+                    appActions.showSplashScreen();
+                },
+            },
+            {
+                title: 'Init: Analyze Phase',
+                action: () => {
+                    initActions.setPhase('ANALYZE');
+                    appActions.showInitScreen();
+                },
+            },
+            {
+                title: 'Init: Git Not Found Prompt',
+                action: () => {
+                    initActions.resetInit();
+                    initActions.setTasks(INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS);
+                    initActions.setAnalysisResults('relaycode-tui', true, false);
+                    initActions.setPhase('GIT_INIT_PROMPT');
+                    appActions.showInitScreen();
+                },
+            },
+            {
+                title: 'Init: Interactive Phase',
+                action: () => {
+                    initActions.setPhase('INTERACTIVE');
+                    appActions.showInitScreen();
+                },
+            },
+            {
+                title: 'Init: Finalize Phase',
+                action: () => {
+                    initActions.setPhase('FINALIZE');
+                    appActions.showInitScreen();
+                },
+            },
+            {
+                title: 'Dashboard: Listening',
+                action: () => {
+                    dashboardActions.setStatus('LISTENING');
+                    appActions.showDashboardScreen();
+                },
+            },
+            {
+                title: 'Dashboard: Confirm Approve',
+                action: () => {
+                    dashboardActions.startApproveAll();
+                    appActions.showDashboardScreen();
+                },
+            },
+            {
+                title: 'Dashboard: Approving',
+                action: () => {
+                    dashboardActions.setStatus('APPROVING');
+                    appActions.showDashboardScreen();
+                },
+            },
+            {
+                title: 'Dashboard: Expanded View',
+                action: () => {
+                    dashboardActions.setStatus('LISTENING');
+                    dashboardActions.setExpandedTransactionId('1');
+                    appActions.showDashboardScreen();
+                },
+            },
+            {
+                title: 'Review: Partial Failure (Default)',
+                action: () => {
+                    reviewActions.load('1');
+                    appActions.showReviewScreen();
+                },
+            },
+            {
+                title: 'Review: Success',
+                action: () => {
+                    reviewActions.load('2');
+                    appActions.showReviewScreen();
+                },
+            },
+            {
+                title: 'Review: Diff View',
+                action: () => {
+                    reviewActions.load('1');
+                    reviewActions.setBodyView('diff');
+                    appActions.showReviewScreen();
+                },
+            },
+            {
+                title: 'Review: Reasoning View',
+                action: () => {
+                    reviewActions.load('1', { bodyView: 'reasoning' });
+                    appActions.showReviewScreen();
+                },
+            },
+            {
+                title: 'Review: Copy Mode',
+                action: () => {
+                    reviewActions.load('1');
+                    appActions.showReviewScreen();
+                    const tx = useTransactionStore.getState().transactions.find(t => t.id === '1');
+                    if (!tx) return;
+                    // On load, selected index is 0, so we can assume the first file.
+                    const selectedFile = tx.files && tx.files.length > 0
+                        ? tx.files[0]
+                        : undefined;
+                    useCopyStore.getState().actions.openForReview(tx, tx.files || [], selectedFile);
+                },
+            },
+            {
+                title: 'Review: Script Output',
+                action: () => {
+                    reviewActions.load('2');
+                    appActions.showReviewScreen();
+                    reviewActions.setBodyView('script_output');
+                },
+            },
+            {
+                title: 'Review: Bulk Repair',
+                action: () => {
+                    reviewActions.load('1', { bodyView: 'bulk_repair' });
+                    appActions.showReviewScreen();
+                },
+            },
+            {
+                title: 'Review: Bulk Repair (Navigable)',
+                action: () => {
+                    reviewActions.load('1', { bodyView: 'bulk_repair', selectedBulkRepairOptionIndex: 1 });
+                    appActions.showReviewScreen();
+                },
+            },
+            {
+                title: 'Review: Bulk Instruct',
+                action: () => {
+                    reviewActions.load('2'); // Load success case
+                    // Reject some files to enable the workflow
+                    reviewActions.toggleFileApproval('2-1');
+                    reviewActions.toggleFileApproval('2-2');
+                    reviewActions.showBulkInstruct();
+                    appActions.showReviewScreen();
+                },
+            },
+            {
+                title: 'Review: Handoff Confirm',
+                action: () => {
+                    reviewActions.load('1', { bodyView: 'confirm_handoff' });
+                    appActions.showReviewScreen();
+                },
+            },
+            {
+                title: 'Review Processing (Success)',
+                action: () => {
+                    // Use tx '2' which is the success case in prepareTransactionForReview
+                    reviewActions.load('2');
+                    reviewActions.startApplySimulation('2', 'success');
+                },
+            },
+            {
+                title: 'Review Processing (Failure)',
+                action: () => {
+                    // Use tx '1' which is the failure case in prepareTransactionForReview
+                    reviewActions.load('1');
+                    reviewActions.startApplySimulation('1', 'failure');
+                },
+            },
+            {
+                title: 'AI Processing Screen (Simulated)',
+                action: () => {
+                    // Use tx '1' which is the failure case
+                    reviewActions.load('1');
+                    reviewActions.startAiAutoFix();
+                },
+            },
+            {
+                title: 'Git Commit Screen',
+                action: () => {
+                    commitActions.prepareCommitScreen();
+                    appActions.showGitCommitScreen();
+                },
+            },
+            {
+                title: 'Git Commit Screen (Failure State)',
+                action: () => {
+                    commitActions.prepareCommitScreen();
+                    appActions.showGitCommitScreen();
+                    // Fire-and-forget, the UI will update from the store
+                    commitActions.commit(true);
+                },
+            },
+            {
+                title: 'Git Commit: Copy Mode',
+                action: () => {
+                    commitActions.prepareCommitScreen();
+                    appActions.showGitCommitScreen();
+                    const transactionsToCommit = selectTransactionsByStatus('APPLIED')(useTransactionStore.getState());
+                    const { finalCommitMessage } = useCommitStore.getState();
+                    const items = CopyService.getCopyItemsForCommit(
+                        transactionsToCommit,
+                        finalCommitMessage,
+                    );
+                    useCopyStore.getState().actions.open('Select data to copy from commit:', items);
+                },
+            },
+            {
+                title: 'Transaction Detail Screen',
+                action: () => {
+                    // The dashboard store has transactions, we'll just pick one.
+                    detailActions.load('3'); // 'feat: implement new dashboard UI'
+                    appActions.showTransactionDetailScreen();
+                },
+            },
+            {
+                title: 'Detail: Copy Mode',
+                action: () => {
+                    detailActions.load('3');
+                    appActions.showTransactionDetailScreen();
+                    const tx = useTransactionStore.getState().transactions.find(t => t.id === '3');
+                    if (!tx) return;
+                    const selectedFile = tx.files?.[0];
+                    useCopyStore.getState().actions.openForDetail(tx, selectedFile);
+                },
+            },
+            {
+                title: 'Detail: Diff View (for File Open action)',
+                action: () => {
+                    detailActions.load('3', {
+                        focusedItemPath: 'FILES/3-1',
+                        bodyView: 'DIFF_VIEW',
+                        expandedItemPaths: new Set(['FILES']),
+                    });
+                    appActions.showTransactionDetailScreen();
+                },
+            },
+            {
+                title: 'Detail: Revert Confirm',
+                action: () => {
+                    detailActions.load('3', { bodyView: 'REVERT_CONFIRM' });
+                    appActions.showTransactionDetailScreen();
+                },
+            },
+            {
+                title: 'Transaction History Screen',
+                action: () => {
+                    historyActions.load();
+                    appActions.showTransactionHistoryScreen();
+                },
+            },
+            {
+                title: 'History: L1 Drilldown (Content)',
+                action: () => {
+                    historyActions.prepareDebugState('l1-drill-content');
+                    appActions.showTransactionHistoryScreen();
+                },
+            },
+            {
+                title: 'History: L2 Drilldown (Reasoning)',
+                action: () => {
+                    historyActions.prepareDebugState('l2-drill-reasoning');
+                    appActions.showTransactionHistoryScreen();
+                },
+            },
+            {
+                title: 'History: L2 Drilldown (for File Open action)',
+                action: () => {
+                    historyActions.prepareDebugState('l2-drill-diff');
+                    appActions.showTransactionHistoryScreen();
+                },
+            },
+            {
+                title: 'History: Filter Mode',
+                action: () => {
+                    historyActions.prepareDebugState('filter');
+                    appActions.showTransactionHistoryScreen();
+                },
+            },
+            {
+                title: 'History: Copy Mode',
+                action: () => {
+                    historyActions.prepareDebugState('copy');
+                    appActions.showTransactionHistoryScreen();
+                    const { transactions } = useTransactionStore.getState();
+                    const { selectedForAction } = useHistoryStore.getState();
+                    const txsToCopy = transactions.filter(tx => selectedForAction.has(tx.id));
+                    useCopyStore.getState().actions.openForHistory(txsToCopy);
+                },
+            },
+            {
+                title: 'History: Bulk Actions Mode',
+                action: () => {
+                    historyActions.prepareDebugState('bulk');
+                    appActions.showTransactionHistoryScreen();
+                },
+            },
+            {
+                title: 'Settings Screen',
+                action: () => {
+                    appActions.showSettingsScreen();
+                },
+            },
+        ];
+        return { menuItems };
+    };
+
+
+    export const useDebugMenu = () => {
+        const [selectedIndex, setSelectedIndex] = useState(0);
+        const { menuItems } = useDebugMenuActions();
+
+        const { viewOffset, viewportHeight } = useViewport({
+            selectedIndex,
+            itemCount: menuItems.length,
+            layoutConfig: UI_CONFIG.layout.debugMenu,
+        });
+        
+        useListNavigator({
+            itemCount: menuItems.length,
+            viewportHeight,
+            selectedIndex,
+            onIndexChange: setSelectedIndex,
+            isActive: useViewStore.getState().activeOverlay === OVERLAYS.DEBUG,
+            onKey: (input, key) => {
+                if (key.return) {
+                    const item = menuItems[selectedIndex];
+                    if (item) {
+                        useViewStore.getState().actions.setActiveOverlay(OVERLAYS.NONE);
+                        item.action();
+                    }
+                    return;
+                }
+                if (key.escape || key.leftArrow) {
+                    useViewStore.getState().actions.setActiveOverlay(OVERLAYS.NONE);
+                    return;
+                }
+
+                // No ctrl/meta keys for selection shortcuts, and only single characters
+                if (key.ctrl || key.meta || input.length !== 1) return;
+
+                if (input >= '1' && input <= '9') {
+                    const targetIndex = parseInt(input, 10) - 1;
+                    if (targetIndex < menuItems.length) {
+                        setSelectedIndex(targetIndex);
+                    }
+                } else if (input.toLowerCase() >= 'a' && input.toLowerCase() <= 'z') {
+                    const targetIndex = 9 + (input.toLowerCase().charCodeAt(0) - 'a'.charCodeAt(0));
+                    if (targetIndex < menuItems.length) {
+                        setSelectedIndex(targetIndex);
+                    }
+                }
+            },
+        });
+
+        const menuItemsInView = menuItems.slice(viewOffset, viewOffset + viewportHeight);
+
+        return {
+            selectedIndex,
+            menuItems: menuItemsInView,
+            viewOffset,
+            totalItems: menuItems.length,
+        };
+    };
+  src/services/clipboard.service.ts: >-
+    import { useTransactionStore, type Transaction } from
+    '../stores/transaction.store';
+
+    import { useNotificationStore } from '../stores/notification.store';
+
+    import { useInitStore } from '../stores/init.store';
+
+    import { useReviewStore } from '../stores/review.store';
+
+    import { LoggerService } from './logger.service';
+
+    import clipboardy from 'clipboardy';
+
+
+    const MOCK_VALID_PATCH = `diff --git a/src/components/Button.tsx
+    b/src/components/Button.tsx
+
+    index 12345..67890 100644
+
+    --- a/src/components/Button.tsx
+
+    +++ b/src/components/Button.tsx
+
+    @@ -1,5 +1,6 @@
+
+    -import React from 'react';
+
+    +import React, { useState } from 'react';
+
+     const Button = () => <button>Click Me</button>;
+
+     export default Button;
+    `;
+
+
+    const MOCK_INVALID_TEXT = 'This is just some regular text, not a patch.';
+
+
+    const createTransactionFromPatch = (patchContent: string): Transaction => {
+        // In a real app, we would parse this. For demo, we'll create a mock.
+        const lines = patchContent.split('\n');
+        const linesAdded = lines.filter(l => l.startsWith('+')).length;
+        const linesRemoved = lines.filter(l => l.startsWith('-')).length;
+        const filePath = lines.find(l => l.startsWith('--- a/'))?.split(' a/')[1] || 'unknown/file.ts';
+
+        return {
+            id: (Math.random() * 1000).toFixed(0),
+            timestamp: Date.now(),
+            status: 'PENDING',
+            hash: Math.random().toString(16).substring(2, 10),
+            message: 'feat: apply patch from clipboard',
+            prompt: 'A patch was manually pasted into the application.',
+            reasoning: 'The user pasted clipboard content which was identified as a valid patch and processed into a new transaction.',
+            files: [
+                {
+                    id: `${(Math.random() * 1000).toFixed(0)}-1`,
+                    type: 'MOD',
+                    path: filePath,
+                    linesAdded,
+                    linesRemoved,
+                    diff: patchContent,
+                    strategy: 'standard-diff',
+                },
+            ],
+            stats: {
+                files: 1,
+                linesAdded,
+                linesRemoved,
+            },
+        };
+    };
+
+
+    import { getSystemPrompt } from './prompt.service';
+
+
+    const copySystemPrompt = async (projectId?: string) => {
+        try {
+            const id = projectId || useInitStore.getState().projectId;
+            if (!id) throw new Error('Project ID not available to generate system prompt.');
+            const prompt = getSystemPrompt(id);
+            await clipboardy.write(prompt);
+            LoggerService.info('System prompt copied to clipboard.');
+            useNotificationStore.getState().actions.show({
+                type: 'success',
+                title: 'Clipboard Updated',
+                message: 'System prompt has been copied to your clipboard.',
+                duration: 2,
+            });
+        } catch (error) {
+            LoggerService.error(`Failed to copy system prompt to clipboard: ${error}`);
+            useNotificationStore.getState().actions.show({
+                type: 'error',
+                title: 'Clipboard Error',
+                message: 'Could not copy system prompt to clipboard.',
+                duration: 3,
+            });
+        }
+    };
+
+
+    /**
+     * Simulates processing the clipboard content.
+     * @param forceValidPatch For debug purposes, force the outcome. If undefined, it will be random.
+     */
+    const processClipboardContent = async (forceValidPatch?: boolean) => {
+        LoggerService.info('Manual paste detected. Processing clipboard content...');
+        
+        // Simulate reading from clipboardy
+        const isActuallyValid = forceValidPatch === true || (forceValidPatch === undefined && Math.random() > 0.5);
+        const clipboardContent = isActuallyValid ? MOCK_VALID_PATCH : MOCK_INVALID_TEXT;
+
+        // Simulate checking if it's a valid patch
+        if (clipboardContent.includes('diff --git')) {
+            LoggerService.debug('Valid patch detected in clipboard. Creating transaction.');
+            const newTransaction = createTransactionFromPatch(clipboardContent);
+
+            // Add to store so it exists for the review process
+            useTransactionStore.getState().actions.addTransaction(newTransaction);
+
+            // Immediately start the review simulation
+            LoggerService.debug(`Starting apply simulation for new transaction ${newTransaction.id}`);
+            // Forcing 'success' scenario for pasted patches. The simulation itself can
+            // result in a failure state which is then handled by the review screen.
+            useReviewStore.getState().actions.startApplySimulation(newTransaction.id, 'success');
+
+            useNotificationStore.getState().actions.show({
+                type: 'info',
+                title: 'Processing Pasted Patch',
+                message: `Applying new transaction "${newTransaction.hash}"...`,
+                duration: 2,
+            });
+        } else {
+            LoggerService.debug('No valid patch detected in clipboard content.');
+            useNotificationStore.getState().actions.show({
+                type: 'info',
+                title: 'Clipboard Ignored',
+                message: 'Pasted content was not a valid patch.',
+                duration: 3,
+            });
+        }
+    };
+
+
+    export const ClipboardService = {
+        processClipboardContent,
+        copySystemPrompt,
+    };
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 2

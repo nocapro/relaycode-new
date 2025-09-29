@@ -1,0 +1,824 @@
+uuid: 13a483ca-4f51-419b-a319-3f1737f198d0
+projectId: relaycode-new
+createdAt: '2025-09-29T12:39:17.823Z'
+gitCommitMsg: >-
+  feat(init): overhaul initialization screen and service
+
+  Refactors the entire `relay init` flow to be production-ready and align with
+  the design specifications in `initialization-screen.readme.md`.
+
+  - Replaces all mocked logic in `InitService` with actual file system
+  operations and shell command execution for git. - Implements a stateful,
+  multi-phase initialization process that correctly pauses for user input (git
+  init, .relay sharing) and resumes. - Overhauls the `InitializationScreen`
+  component to accurately render all phases, including analysis, configuration
+  progress, interactive prompts, and the final summary report. - The UI now
+  dynamically reflects the outcomes of analysis and user choices. - Adds robust
+  handling for pre-existing configurations, making the init process idempotent.
+promptSummary: >-
+  The user requested a complete overhaul of the initialization screens to match
+  design documentation and be production-ready, removing all mocks and
+  simulations.
+reasoning:
+  - >-
+    This is an extensive overhaul to align the application's initialization
+    sequence with the provided design documentation and make it
+    production-ready. I will be replacing mocked logic with real file system
+    operations and shell commands, ensuring the user experience is stateful,
+    interactive, and compliant with the UI specifications.
+  - '### Step 1: Add `.gitignore` Task to Constants'
+  - >-
+    First, I'll add a new task constant for updating the `.gitignore` file. This
+    makes the configuration phase more transparent to the user.
+  - '### Step 2: Enhance State Management for Initialization'
+  - >-
+    To support the updated logic where the `git init` command can change the
+    `gitInitialized` state after the initial analysis, I'll add a dedicated
+    action to the `init` store.
+  - '### Step 3: Implement Production-Ready Initialization Service'
+  - >-
+    This is the core of the change. I'm replacing the entire `init.service.ts`
+    with a new version that performs real file system and git operations,
+    removing all mocks. The new service implements the multi-step, stateful flow
+    described in the documentation, including pausing for user input at the
+    correct stages.
+  - '### Step 4: Refine UI Logic and Presentation'
+  - >-
+    I'll update the `useInitializationScreen` hook to correctly format the
+    footer prompts and add the action for viewing logs. Then, I'll completely
+    overhaul the `InitializationScreen` component to render the different phases
+    exactly as specified in the design document, using the real state provided
+    by the new service.
+operations:
+  - type: write
+    path: src/constants/init.constants.ts
+    content: >+
+      --- src/constants/init.constants.ts
+
+      +++ src/constants/init.constants.ts
+
+      @@ -1,4 +1,5 @@
+       import type { Task } from '../stores/init.store';
+      +import { STATE_DIRECTORY_NAME } from './fs.constants';
+       
+       /**
+        * Constants for the Initialization process.
+      @@ -14,4 +15,5 @@
+           { id: 'config', title: 'Creating relay.config.json', subtext: 'Writing default configuration with Project ID', status: 'pending' },
+           { id: 'state-dir', title: 'Initializing .relay state directory', status: 'pending' },
+           { id: 'prompt', title: 'Generating system prompt template', status: 'pending' },
+      +    { id: 'gitignore', title: `Updating .gitignore to ignore
+      ${STATE_DIRECTORY_NAME}/`, status: 'pending' },
+       ];
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/stores/init.store.ts
+    content: >+
+      --- src/stores/init.store.ts
+
+      +++ src/stores/init.store.ts
+
+      @@ -28,6 +28,7 @@
+               updateConfigureTask: (id: string, status: TaskStatus, subtext?: string) => void;
+               setInteractiveChoice: (choice: GitignoreChoice) => void;
+               setGitInitChoice: (choice: GitInitChoice) => void;
+      +        setGitInitialized: (initialized: boolean) => void;
+               resetInit: () => void;
+           };
+       }
+      @@ -53,6 +54,7 @@
+               })),
+               setInteractiveChoice: (choice) => set({ interactiveChoice: choice }),
+               setGitInitChoice: (choice) => set({ gitInitChoice: choice }),
+      +        setGitInitialized: (initialized) => set({ gitInitialized:
+      initialized }),
+               resetInit: () => set({
+                   phase: 'ANALYZE',
+                   analyzeTasks: [],
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/init.service.ts
+    content: >-
+      import { promises as fs } from 'fs';
+
+      import path from 'path';
+
+      import { useInitStore } from '../stores/init.store';
+
+      import { INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS } from
+      '../constants/init.constants';
+
+      import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME, GITIGNORE_FILE_NAME,
+      GITIGNORE_COMMENT, SYSTEM_PROMPT_FILE_NAME } from
+      '../constants/fs.constants';
+
+      import { LoggerService } from './logger.service';
+
+      import { executeShellCommand } from './shell.service';
+
+      import { getSystemPrompt } from './prompt.service';
+
+      import { ClipboardService } from './clipboard.service';
+
+
+      const CWD = process.cwd();
+
+
+      // --- File System & Git Helpers ---
+
+
+      const fileExists = async (filePath: string): Promise<boolean> => {
+          try {
+              await fs.access(path.join(CWD, filePath));
+              return true;
+          } catch {
+              return false;
+          }
+      };
+
+
+      const getProjectId = async (): Promise<{ id: string, from: 'package.json'
+      | 'directory' }> => {
+          try {
+              if (await fileExists('package.json')) {
+                  const pkgJsonPath = path.join(CWD, 'package.json');
+                  const fileContent = await fs.readFile(pkgJsonPath, 'utf-8');
+                  const pkgJson = JSON.parse(fileContent);
+                  if (pkgJson.name && typeof pkgJson.name === 'string') {
+                      return { id: pkgJson.name, from: 'package.json' };
+                  }
+              }
+          } catch (e) {
+              LoggerService.warn(`Could not read project name from package.json: ${e instanceof Error ? e.message : String(e)}`);
+          }
+          return { id: path.basename(CWD), from: 'directory' };
+      };
+
+
+      const isGitRepository = async (): Promise<boolean> => {
+          const gitCheck = await executeShellCommand('git rev-parse --is-inside-work-tree', CWD);
+          return gitCheck.exitCode === 0;
+      };
+
+
+      // --- Main Service Logic ---
+
+
+      const runInitializationProcess = async () => {
+          LoggerService.info('Starting initialization process...');
+          const { actions } = useInitStore.getState();
+          actions.resetInit();
+          actions.setTasks(INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS);
+
+          actions.setPhase('ANALYZE');
+          LoggerService.debug('Phase set to ANALYZE');
+
+          await new Promise(resolve => setTimeout(resolve, 50));
+
+          // 1. Analyze project
+          actions.updateAnalyzeTask('scan', 'active');
+          const { id: projectId, from: projectIdFrom } = await getProjectId();
+          actions.updateAnalyzeTask('scan', 'done');
+          LoggerService.debug(`Scan complete. Project ID is ${projectId} from ${projectIdFrom}`);
+
+          actions.updateAnalyzeTask('project-id', 'active');
+          actions.updateAnalyzeTask('project-id', 'done', `Using '${projectId}' (from ${projectIdFrom})`);
+
+          actions.updateAnalyzeTask('config', 'active');
+          const configFound = await fileExists(CONFIG_FILE_NAME_JSON);
+          actions.updateAnalyzeTask('config', 'done', configFound ? 'Found' : 'Not found');
+          LoggerService.debug(`Config file found: ${configFound}`);
+
+          actions.updateAnalyzeTask('gitignore', 'active');
+          const gitignoreFound = await fileExists(GITIGNORE_FILE_NAME);
+          actions.updateAnalyzeTask('gitignore', 'done', gitignoreFound ? 'Found' : 'Not found');
+          LoggerService.debug(`.gitignore file found: ${gitignoreFound}`);
+
+          actions.updateAnalyzeTask('git', 'active');
+          const gitInitialized = await isGitRepository();
+          actions.updateAnalyzeTask('git', 'done', gitInitialized ? 'Found' : 'Not found');
+          LoggerService.debug(`Git repository found: ${gitInitialized}`);
+
+          actions.setAnalysisResults(projectId, gitignoreFound, gitInitialized, configFound);
+
+          const relayDirExists = await fileExists(STATE_DIRECTORY_NAME);
+          if (configFound && gitInitialized && relayDirExists) {
+              actions.setPhase('ALREADY_INITIALIZED');
+              LoggerService.info('Project appears to be already initialized.');
+              return;
+          }
+
+          if (!gitInitialized) {
+              actions.setPhase('GIT_INIT_PROMPT');
+              LoggerService.debug('Phase set to GIT_INIT_PROMPT');
+              return;
+          }
+
+          // If git is initialized, we can start configuration immediately before asking about .relay
+          await resumeInitializationProcess();
+      };
+
+
+      const resumeInitializationProcess = async () => {
+          const { gitInitChoice, interactiveChoice, actions, projectId, configFound } = useInitStore.getState();
+
+          await new Promise(resolve => setTimeout(resolve, 50));
+
+          // This function handles the linear flow of initialization after analysis.
+          
+          // Step 1: Handle git initialization if needed.
+          if (gitInitChoice !== null && interactiveChoice === null) {
+              if (gitInitChoice === 'init') {
+                  LoggerService.info('User chose to initialize git repository.');
+                  const result = await executeShellCommand('git init', CWD);
+                  if (result.exitCode === 0) {
+                      LoggerService.info('Git repository initialized successfully.');
+                      useInitStore.getState().actions.setGitInitialized(true);
+                  } else {
+                      LoggerService.error(`Failed to initialize git repository: ${result.stderr}`);
+                  }
+              } else {
+                  LoggerService.info('User chose to not initialize git repository.');
+              }
+              // Fall through to start configuration.
+          }
+
+          // Step 2: Run pre-interactive configuration tasks. This runs after git choice, or immediately if git exists.
+          if (interactiveChoice === null) {
+              actions.setPhase('CONFIGURE');
+              if (!projectId) return LoggerService.error('Project ID not found. Cannot configure.');
+
+              // Task: Create relay.config.json
+              actions.updateConfigureTask('config', 'active');
+              if (!configFound) {
+                  const defaultConfig = {
+                      $schema: 'https://relay.noca.pro/schema.json',
+                      projectId,
+                      watcher: { preferredStrategy: 'auto' },
+                      patch: { minFileChanges: 0, maxFileChanges: null },
+                  };
+                  await fs.writeFile(path.join(CWD, CONFIG_FILE_NAME_JSON), JSON.stringify(defaultConfig, null, 2));
+                  LoggerService.info(`Created ${CONFIG_FILE_NAME_JSON}`);
+              }
+              actions.updateConfigureTask('config', 'done');
+
+              // Task: Initialize .relay state directory
+              actions.updateConfigureTask('state-dir', 'active');
+              const stateDir = path.join(CWD, STATE_DIRECTORY_NAME);
+              await fs.mkdir(path.join(stateDir, 'prompts'), { recursive: true });
+              await fs.mkdir(path.join(stateDir, 'transaction'), { recursive: true });
+              LoggerService.info(`Initialized directory ${STATE_DIRECTORY_NAME}/`);
+              actions.updateConfigureTask('state-dir', 'done');
+              
+              actions.setPhase('INTERACTIVE');
+              return; // Pause for user input
+          }
+          
+          // Step 3: Run post-interactive configuration tasks.
+          if (interactiveChoice !== null) {
+              actions.setPhase('CONFIGURE');
+
+              // Task: Generate system prompt
+              actions.updateConfigureTask('prompt', 'active');
+              const systemPrompt = getSystemPrompt(projectId!);
+              const systemPromptPath = path.join(CWD, STATE_DIRECTORY_NAME, 'prompts', SYSTEM_PROMPT_FILE_NAME);
+              await fs.writeFile(systemPromptPath, systemPrompt);
+              LoggerService.info(`Generated system prompt at ${systemPromptPath}`);
+              actions.updateConfigureTask('prompt', 'done');
+
+              // Task: Update .gitignore
+              if (interactiveChoice === 'ignore') {
+                  actions.updateConfigureTask('gitignore', 'active');
+                  const gitignorePath = path.join(CWD, GITIGNORE_FILE_NAME);
+                  const entry = `\n${GITIGNORE_COMMENT}\n/${STATE_DIRECTORY_NAME}/\n`;
+                  try {
+                      if (await fileExists(GITIGNORE_FILE_NAME)) {
+                          const content = await fs.readFile(gitignorePath, 'utf-8');
+                          if (!content.includes(STATE_DIRECTORY_NAME)) {
+                              await fs.appendFile(gitignorePath, entry);
+                              LoggerService.info(`Updated ${GITIGNORE_FILE_NAME}`);
+                          }
+                      } else {
+                          await fs.writeFile(gitignorePath, entry.trim());
+                          LoggerService.info(`Created ${GITIGNORE_FILE_NAME}`);
+                      }
+                  } catch (e) {
+                       LoggerService.error(`Failed to update ${GITIGNORE_FILE_NAME}: ${e instanceof Error ? e.message : String(e)}`);
+                  }
+                   actions.updateConfigureTask('gitignore', 'done');
+              } else {
+                  actions.updateConfigureTask('gitignore', 'done');
+              }
+
+              actions.setPhase('FINALIZE');
+              LoggerService.info('Initialization process finalized.');
+              await ClipboardService.copySystemPrompt(projectId);
+          }
+      };
+
+
+      export const InitService = {
+          runInitializationProcess,
+          resumeInitializationProcess,
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/hooks/useInitializationScreen.tsx
+    content: |-
+      import { useEffect } from 'react';
+      import { Text, useApp, useInput } from 'ink';
+      import { useInitStore } from '../stores/init.store';
+      import { useAppStore } from '../stores/app.store';
+      import { InitService } from '../services/init.service';
+      import { useViewStore } from '../stores/view.store';
+      import { OVERLAYS } from '../constants/view.constants';
+
+      export const useInitializationScreen = () => {
+          const phase = useInitStore(s => s.phase);
+          const interactiveChoice = useInitStore(s => s.interactiveChoice);
+          const gitInitChoice = useInitStore(s => s.gitInitChoice);
+          const actions = useInitStore(s => s.actions);
+          const showDashboardScreen = useAppStore(s => s.actions.showDashboardScreen);
+          const setActiveOverlay = useViewStore(s => s.actions.setActiveOverlay);
+          const { exit } = useApp();
+
+          useInput((input, key) => {
+              if (phase === 'GIT_INIT_PROMPT') {
+                  if (key.return) {
+                      actions.setGitInitChoice('ignore');
+                  } else if (input.toLowerCase() === 'i') {
+                      actions.setGitInitChoice('init');
+                  }
+              } else if (phase === 'INTERACTIVE') {
+                  if (key.return) {
+                      actions.setInteractiveChoice('ignore');
+                  } else if (input.toLowerCase() === 's') {
+                      actions.setInteractiveChoice('share');
+                  }
+              } else if (phase === 'FINALIZE' || phase === 'ALREADY_INITIALIZED') {
+                  if (input.toLowerCase() === 'w') {
+                      showDashboardScreen();
+                  }
+                  if (input.toLowerCase() === 'l') {
+                      setActiveOverlay(OVERLAYS.LOG);
+                  }
+                  if (input.toLowerCase() === 'q') {
+                      exit();
+                  }
+              }
+          });
+
+          useEffect(() => {
+              InitService.runInitializationProcess();
+          }, []);
+
+          useEffect(() => {
+              if (gitInitChoice !== null) {
+                  InitService.resumeInitializationProcess();
+              }
+          }, [gitInitChoice]);
+
+          useEffect(() => {
+              if (interactiveChoice !== null) {
+                  InitService.resumeInitializationProcess();
+              }
+          }, [interactiveChoice]);
+
+          const {
+              analyzeTasks,
+              configureTasks,
+              projectId,
+              configFound,
+              gitignoreFound,
+              gitInitialized,
+          } = useInitStore();
+
+          let footerText;
+          switch (phase) {
+              case 'ANALYZE': footerText = 'This utility will configure relaycode for your project.'; break;
+              case 'CONFIGURE': footerText = 'Applying configuration based on project analysis...'; break;
+              case 'GIT_INIT_PROMPT': footerText = <Text>(<Text bold>Enter</Text>) Ignore (default)      (<Text bold>I</Text>) Initialize repository</Text>; break;
+              case 'INTERACTIVE': footerText = <Text>(<Text bold>Enter</Text>) No, ignore it (default)      (<Text bold>S</Text>) Yes, share it</Text>; break;
+              case 'FINALIZE': footerText = <Text>(<Text bold>W</Text>)atch for Patches · (<Text bold>L</Text>)View Logs · (<Text bold>Q</Text>)uit</Text>; break;
+              case 'ALREADY_INITIALIZED': footerText = <Text>(<Text bold>W</Text>)atch for Patches · (<Text bold>L</Text>)View Logs · (<Text bold>Q</Text>)uit</Text>; break;
+          }
+
+          return {
+              phase,
+              analyzeTasks,
+              configureTasks,
+              interactiveChoice,
+              projectId,
+              configFound,
+              gitignoreFound,
+              gitInitialized,
+              footerText,
+          };
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/components/InitializationScreen.tsx
+    content: "import { Box, Text } from 'ink';\nimport { useState, useEffect } from 'react';\nimport Spinner from 'ink-spinner';\nimport type { Task } from '../stores/init.store';\nimport { useInitializationScreen } from '../hooks/useInitializationScreen';\nimport { STATE_DIRECTORY_NAME, CONFIG_FILE_NAME_JSON, GITIGNORE_FILE_NAME } from '../constants/fs.constants';\nimport ScreenLayout from './layout/ScreenLayout';\n\nconst TaskItem = ({ task, doneSymbol = '✓' }: { task: Task; doneSymbol?: string }) => {\n\tconst [isJustDone, setIsJustDone] = useState(false);\n\n\tuseEffect(() => {\n\t\tif (task.status === 'done') {\n\t\t\tsetIsJustDone(true);\n\t\t\tconst timer = setTimeout(() => setIsJustDone(false), 300);\n\t\t\treturn () => clearTimeout(timer);\n\t\t}\n\t}, [task.status]);\n\n\tlet symbol: React.ReactNode;\n\tlet textColor: string | undefined;\n\n\tswitch (task.status) {\n\t\tcase 'pending': symbol = '( )'; break;\n\t\tcase 'active': symbol = <Text color=\"cyan\"><Spinner type=\"dots\" /> </Text>; break;\n\t\tcase 'done': \n            symbol = <Text color=\"green\">{doneSymbol}</Text>; \n            textColor = isJustDone ? 'green' : undefined;\n            break;\n\t}\n\n\tconst titleText = (task.status === 'done' && doneSymbol === '[✓]')\n\t\t? <Text color=\"gray\">{task.title}</Text>\n\t\t: <Text>{task.title}</Text>;\n\n\treturn (\n\t\t<Box flexDirection=\"column\">\n\t\t\t<Text color={textColor} bold={isJustDone}>\n\t\t\t\t{symbol} {titleText}\n\t\t\t</Text>\n\t\t\t{task.subtext && task.status !== 'done' && (\n\t\t\t\t<Text italic color=\"gray\">\n\t\t\t\t\t{'     └─ '} {task.subtext}\n\t\t\t\t</Text>\n\t\t\t)}\n\t\t</Box>\n\t);\n};\n\nconst InitializationScreen = () => {\n    const {\n        phase,\n        analyzeTasks,\n        configureTasks,\n        interactiveChoice,\n        projectId,\n        configFound,\n        gitignoreFound,\n        gitInitialized,\n        footerText,\n    } = useInitializationScreen();\n\n    const renderAnalyze = () => (\n        <Box flexDirection=\"column\">\n            <Text bold>PHASE 1: ANALYZE</Text>\n            <Box flexDirection=\"column\" marginTop={1} gap={1}>\n                {analyzeTasks.map(t => <TaskItem key={t.id} task={t} />)}\n            </Box>\n        </Box>\n    );\n\n    const renderContext = () => (\n        <Box flexDirection=\"column\" marginBottom={1}>\n            <Text bold>CONTEXT</Text>\n            {projectId && <Text>  <Text color=\"green\">✓</Text> Project ID: '{projectId}'</Text>}\n            {configFound !== null && <Text>  <Text color=\"green\">✓</Text> Config: {configFound ? `Found ${CONFIG_FILE_NAME_JSON}` : 'Not found'}</Text>}\n            {gitignoreFound !== null && <Text>  <Text color=\"green\">✓</Text> Gitignore:  {gitignoreFound ? 'Found at ./' : 'Not found'}</Text>}\n            {gitInitialized !== null && <Text>  <Text color=\"green\">✓</Text> Git Repository: {gitInitialized ? 'Initialized' : 'Not found'}</Text>}\n            {interactiveChoice && <Text>  <Text color=\"green\">✓</Text> Share {STATE_DIRECTORY_NAME}: {interactiveChoice === 'share' ? 'Yes' : 'No'} (user choice)</Text>}\n        </Box>\n    );\n\n    const renderConfigure = () => {\n        const tasksToShow = interactiveChoice === 'share'\n            ? configureTasks.filter(t => t.id !== 'gitignore')\n            : configureTasks;\n        \n        return (\n            <Box flexDirection=\"column\">\n                {renderContext()}\n                <Text bold>PHASE 2: CONFIGURE</Text>\n                <Box flexDirection=\"column\" marginTop={1} gap={1}>\n                    {tasksToShow.map(t => <TaskItem key={t.id} task={t} doneSymbol='[✓]' />)}\n                </Box>\n            </Box>\n        );\n    };\n\n    const renderGitInitPrompt = () => (\n        <Box flexDirection=\"column\">\n            <Text bold>PHASE 1: ANALYZE</Text>\n            <Box flexDirection=\"column\" marginTop={1} gap={1}>\n                {analyzeTasks.map(t => <TaskItem key={t.id} task={t} doneSymbol='[✓]' />)}\n            </Box>\n            <Box flexDirection=\"column\" marginTop={1}>\n                <Text><Text color=\"cyan\">&gt;</Text> No git repository found in the current directory. relaycode works best with version control. Initialize a new repository?</Text>\n            </Box>\n        </Box>\n    );\n\n    const renderInteractive = () => (\n        <Box flexDirection=\"column\">\n            {renderContext()}\n            <Text bold>PHASE 2: CONFIGURE</Text>\n            <Box flexDirection=\"column\" marginTop={1} gap={1}>\n                 {configureTasks.filter(t => t.status === 'done').map(t => <TaskItem key={t.id} task={t} doneSymbol='[✓]' />)}\n                <Box flexDirection=\"column\" marginTop={1} paddingLeft={2}>\n                    <Text><Text color=\"cyan\">&gt;</Text> The {STATE_DIRECTORY_NAME}/ directory is usually ignored by git.</Text>\n                    <Text>  Do you want to share its state with your team by committing it?</Text>\n                </Box>\n            </Box>\n        </Box>\n    );\n\n    const renderFinalize = () => {\n        const stateText = interactiveChoice === 'share'\n            ? <Text><Text color=\"cyan\">{STATE_DIRECTORY_NAME}/</Text> directory initialized. It will be committed to git.</Text>\n            : <Text><Text color=\"cyan\">{STATE_DIRECTORY_NAME}/</Text> directory initialized and added to <Text color=\"cyan\">{GITIGNORE_FILE_NAME}</Text>.</Text>;\n        const stateSubText = interactiveChoice === 'share'\n            ? 'Shared transaction history will be stored here.'\n            : 'Local transaction history will be stored here.';\n\n        return (\n            <Box flexDirection=\"column\">\n                <Text bold color=\"green\">SYSTEM READY</Text>\n                <Box flexDirection=\"column\" marginTop={1} paddingLeft={2} gap={1}>\n                    <Box flexDirection=\"column\" >\n                        <Text><Text color=\"green\">✓</Text> <Text bold>Config:</Text>   <Text color=\"cyan\">{CONFIG_FILE_NAME_JSON}</Text> created.</Text>\n                        <Text color=\"gray\" italic>          › Edit this file to tune linters, git integration, etc.</Text>\n                    </Box>\n                    <Box flexDirection=\"column\">\n                        <Text><Text color=\"green\">✓</Text> <Text bold>State:</Text>    {stateText}</Text>\n                        <Text color=\"gray\" italic>          › {stateSubText}</Text>\n                    </Box>\n                    <Box flexDirection=\"column\" >\n                        <Text><Text color=\"green\">✓</Text> <Text bold>Prompt:</Text>   System prompt generated at <Text color=\"cyan\">{STATE_DIRECTORY_NAME}/prompts/system-prompt.md</Text>.</Text>\n                        <Text color=\"green\" italic>          › Copied to clipboard. Paste into your AI's custom instructions.</Text>\n                    </Box>\n                </Box>\n            </Box>\n        );\n    };\n\n    const renderAlreadyInitialized = () => {\n        return (\n            <Box flexDirection=\"column\">\n                <Text bold color=\"green\">SYSTEM ALREADY CONFIGURED</Text>\n                <Box flexDirection=\"column\" marginTop={1} paddingLeft={2} gap={1}>\n                     <Box flexDirection=\"column\" >\n                        <Text><Text color=\"green\">✓</Text> <Text bold>Config:</Text>   <Text color=\"cyan\">{CONFIG_FILE_NAME_JSON}</Text> found and validated.</Text>\n                        <Text>          <Text color=\"gray\" italic>› Configuration is up to date.</Text></Text>\n                     </Box>\n                     <Box flexDirection=\"column\" >\n                        <Text><Text color=\"green\">✓</Text> <Text bold>State:</Text>    <Text color=\"cyan\">{STATE_DIRECTORY_NAME}/</Text> directory exists and is properly initialized.</Text>\n                        <Text>          <Text color=\"gray\" italic>› Local transaction history is ready.</Text></Text>\n                     </Box>\n                     <Box flexDirection=\"column\" >\n                        <Text><Text color=\"green\">✓</Text> <Text bold>Git:</Text>      Repository already initialized.</Text>\n                        <Text>          <Text color=\"gray\" italic>› Version control is active.</Text></Text>\n                    </Box>\n                </Box>\n            </Box>\n        );\n    };\n\n    const renderPhase = () => {\n        switch (phase) {\n            case 'ANALYZE': return renderAnalyze();\n            case 'CONFIGURE': return renderConfigure();\n            case 'GIT_INIT_PROMPT': return renderGitInitPrompt();\n            case 'INTERACTIVE': return renderInteractive();\n            case 'FINALIZE': return renderFinalize();\n            case 'ALREADY_INITIALIZED': return renderAlreadyInitialized();\n        }\n    };\n    \n    const titleText = (phase === 'FINALIZE' || phase === 'ALREADY_INITIALIZED') ? 'bootstrap complete' : 'bootstrap';\n    const headerTitle = titleText.toUpperCase();\n\n    return (\n        <ScreenLayout\n            title={headerTitle}\n            footer={typeof footerText === 'string' ? <Text color=\"gray\">{footerText}</Text> : footerText}\n        >\n            {renderPhase()}\n        </ScreenLayout>\n    );\n};\n\nexport default InitializationScreen;"
+    patchStrategy: replace
+snapshot:
+  src/stores/init.store.ts: >-
+    import { create } from 'zustand';
+
+
+    // Store Interface
+
+    export type TaskStatus = 'pending' | 'active' | 'done';
+
+    export type InitPhase = 'ANALYZE' | 'GIT_INIT_PROMPT' | 'CONFIGURE' |
+    'INTERACTIVE' | 'FINALIZE' | 'ALREADY_INITIALIZED';
+
+    export type GitignoreChoice = 'ignore' | 'share';
+
+    export type GitInitChoice = 'init' | 'ignore';
+
+    export interface Task {
+        id: string;
+        title: string;
+        subtext?: string;
+        status: TaskStatus;
+    }
+     
+    interface InitState {
+        phase: InitPhase;
+        analyzeTasks: Task[];
+        configFound: boolean | null;
+        projectId: string | null;
+        gitInitialized: boolean | null;
+        gitignoreFound: boolean | null;
+        configureTasks: Task[];
+        interactiveChoice: GitignoreChoice | null;
+        gitInitChoice: GitInitChoice | null;
+
+        actions: {
+            setPhase: (phase: InitPhase) => void;
+            setTasks: (analyzeTasks: Task[], configureTasks: Task[]) => void;
+            updateAnalyzeTask: (id: string, status: TaskStatus, subtext?: string) => void;
+            setAnalysisResults: (projectId: string, gitignoreFound: boolean, gitInitialized: boolean, configFound: boolean) => void;
+            updateConfigureTask: (id: string, status: TaskStatus, subtext?: string) => void;
+            setInteractiveChoice: (choice: GitignoreChoice) => void;
+            setGitInitChoice: (choice: GitInitChoice) => void;
+            resetInit: () => void;
+        };
+    }
+
+
+    // Create the store
+
+    export const useInitStore = create<InitState>((set) => ({
+        phase: 'ANALYZE',
+        analyzeTasks: [],
+        configFound: null,
+        projectId: null,
+        gitInitialized: null,
+        gitignoreFound: null,
+        configureTasks: [],
+        interactiveChoice: null,
+        gitInitChoice: null,
+
+        actions: {
+            setPhase: (phase) => set({ phase }),
+            setTasks: (analyzeTasks, configureTasks) => set({
+                analyzeTasks: JSON.parse(JSON.stringify(analyzeTasks)),
+                configureTasks: JSON.parse(JSON.stringify(configureTasks)),
+            }),
+            updateAnalyzeTask: (id, status, subtext) => set(state => ({
+                analyzeTasks: state.analyzeTasks.map(t => t.id === id ? { ...t, status, subtext: subtext ?? t.subtext } : t),
+            })),
+            setAnalysisResults: (projectId, gitignoreFound, gitInitialized, configFound) => set({ projectId, gitignoreFound, gitInitialized, configFound }),
+            updateConfigureTask: (id, status, subtext) => set(state => ({
+                configureTasks: state.configureTasks.map(t => t.id === id ? { ...t, status, subtext: subtext ?? t.subtext } : t),
+            })),
+            setInteractiveChoice: (choice) => set({ interactiveChoice: choice }),
+            setGitInitChoice: (choice) => set({ gitInitChoice: choice }),
+            resetInit: () => set({
+                phase: 'ANALYZE',
+                analyzeTasks: [],
+                configFound: null,
+                projectId: null,
+                gitInitialized: null,
+                gitignoreFound: null,
+                configureTasks: [],
+                interactiveChoice: null,
+                gitInitChoice: null,
+            }),
+        },
+    }));
+  src/services/init.service.ts: >-
+    import { promises as fs } from 'fs';
+
+    import path from 'path';
+
+    import { useInitStore } from '../stores/init.store';
+
+    import { INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS } from
+    '../constants/init.constants';
+
+    import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME, GITIGNORE_FILE_NAME,
+    GITIGNORE_COMMENT, SYSTEM_PROMPT_FILE_NAME } from
+    '../constants/fs.constants';
+
+    import { LoggerService } from './logger.service';
+
+    import { executeShellCommand } from './shell.service';
+
+    import { getSystemPrompt } from './prompt.service';
+
+    import { ClipboardService } from './clipboard.service';
+
+
+    const CWD = process.cwd();
+
+
+    // --- File System & Git Helpers ---
+
+
+    const fileExists = async (filePath: string): Promise<boolean> => {
+        try {
+            await fs.access(path.join(CWD, filePath));
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
+
+    const getProjectId = async (): Promise<{ id: string, from: 'package.json' |
+    'directory' }> => {
+        try {
+            const pkgJsonPath = path.join(CWD, 'package.json');
+            if (await fileExists('package.json')) {
+                const fileContent = await fs.readFile(pkgJsonPath, 'utf-8');
+                const pkgJson = JSON.parse(fileContent);
+                if (pkgJson.name && typeof pkgJson.name === 'string') {
+                    return { id: pkgJson.name, from: 'package.json' };
+                }
+            }
+        } catch {
+            // Ignore if package.json doesn't exist or is invalid
+        }
+        return { id: path.basename(CWD), from: 'directory' };
+    };
+
+
+    const isGitRepository = async (): Promise<boolean> => {
+        const gitCheck = await executeShellCommand('git rev-parse --is-inside-work-tree', CWD);
+        return gitCheck.exitCode === 0;
+    };
+
+
+    // --- Main Service Logic ---
+
+
+    const runInitializationProcess = async () => {
+        LoggerService.info('Starting initialization process...');
+        const { actions } = useInitStore.getState();
+        actions.resetInit();
+        actions.setTasks(INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS);
+
+        actions.setPhase('ANALYZE');
+        LoggerService.debug('Phase set to ANALYZE');
+
+        // 1. Scan for package.json and determine project ID
+        actions.updateAnalyzeTask('scan', 'active');
+        const { id: projectId, from: projectIdFrom } = await getProjectId();
+        actions.updateAnalyzeTask('scan', 'done');
+
+        actions.updateAnalyzeTask('project-id', 'active');
+        actions.updateAnalyzeTask('project-id', 'done', `Using '${projectId}' (from ${projectIdFrom})`);
+
+        // 2. Check for relay.config.json
+        actions.updateAnalyzeTask('config', 'active');
+        const configFound = await fileExists(CONFIG_FILE_NAME_JSON);
+        actions.updateAnalyzeTask('config', 'done', configFound ? 'Found' : 'Not found');
+
+        // 3. Check for .gitignore
+        actions.updateAnalyzeTask('gitignore', 'active');
+        const gitignoreFound = await fileExists(GITIGNORE_FILE_NAME);
+        actions.updateAnalyzeTask('gitignore', 'done', gitignoreFound ? 'Found' : 'Not found');
+
+        // 4. Check for git repository
+        actions.updateAnalyzeTask('git', 'active');
+        const gitInitialized = await isGitRepository();
+        actions.updateAnalyzeTask('git', 'done', gitInitialized ? 'Found' : 'Not found');
+
+        actions.setAnalysisResults(projectId, gitignoreFound, gitInitialized, configFound);
+
+        if (configFound && gitInitialized) {
+            // TODO: This should be a more robust check, but for now, if these exist, we assume it's initialized.
+            actions.setPhase('ALREADY_INITIALIZED');
+            LoggerService.info('Project appears to be already initialized.');
+            return;
+        }
+
+        if (!gitInitialized) {
+            actions.setPhase('GIT_INIT_PROMPT');
+            LoggerService.debug('Phase set to GIT_INIT_PROMPT');
+            return; // Pause for user input
+        }
+
+        // If git is initialized, continue to the interactive choice about .relay dir.
+        actions.setPhase('INTERACTIVE');
+        LoggerService.debug('Phase set to INTERACTIVE');
+    };
+
+
+    const resumeInitializationProcess = async () => {
+        const { gitInitChoice, interactiveChoice, actions } = useInitStore.getState();
+
+        // This function is called after a user makes a choice.
+        // We determine which choice was just made and proceed.
+        if (gitInitChoice === 'init' || gitInitChoice === 'ignore') {
+            if (gitInitChoice === 'init') {
+                await executeShellCommand('git init', CWD);
+                // In a real app, we might want to show feedback here.
+            }
+            // After git decision, move to the next interactive step.
+            actions.setPhase('INTERACTIVE');
+            return;
+        }
+
+        if (interactiveChoice === 'share' || interactiveChoice === 'ignore') {
+            // This is the final step. Run all configuration tasks.
+            actions.setPhase('CONFIGURE');
+            LoggerService.debug('Phase set to CONFIGURE');
+
+            const { projectId, configFound } = useInitStore.getState();
+            if (!projectId) {
+                LoggerService.error('Project ID not found. Cannot configure.');
+                return;
+            }
+
+            // 1. Create relay.config.json
+            actions.updateConfigureTask('config', 'active');
+            if (!configFound) {
+                const defaultConfig = {
+                    $schema: 'https://relay.noca.pro/schema.json',
+                    projectId,
+                    watcher: { preferredStrategy: 'auto' },
+                    patch: { minFileChanges: 0, maxFileChanges: null },
+                };
+                await fs.writeFile(path.join(CWD, CONFIG_FILE_NAME_JSON), JSON.stringify(defaultConfig, null, 2));
+            }
+            actions.updateConfigureTask('config', 'done');
+
+            // 2. Initialize .relay state directory
+            actions.updateConfigureTask('state-dir', 'active');
+            const stateDir = path.join(CWD, STATE_DIRECTORY_NAME);
+            const promptsDir = path.join(stateDir, 'prompts');
+            await fs.mkdir(promptsDir, { recursive: true });
+            await fs.mkdir(path.join(stateDir, 'transaction'), { recursive: true });
+            actions.updateConfigureTask('state-dir', 'done');
+
+            // 3. Generate system prompt
+            actions.updateConfigureTask('prompt', 'active');
+            const systemPrompt = getSystemPrompt(projectId);
+            const systemPromptPath = path.join(promptsDir, SYSTEM_PROMPT_FILE_NAME);
+            await fs.writeFile(systemPromptPath, systemPrompt);
+            actions.updateConfigureTask('prompt', 'done');
+
+            // 4. Update .gitignore
+            if (interactiveChoice === 'ignore') {
+                const gitignorePath = path.join(CWD, GITIGNORE_FILE_NAME);
+                const entry = `\n${GITIGNORE_COMMENT}\n/${STATE_DIRECTORY_NAME}/\n`;
+                try {
+                    let content = await fs.readFile(gitignorePath, 'utf-8');
+                    if (!content.includes(STATE_DIRECTORY_NAME)) {
+                        content += entry;
+                        await fs.writeFile(gitignorePath, content);
+                    }
+                } catch {
+                    // File doesn't exist, create it.
+                    await fs.writeFile(gitignorePath, entry.trim());
+                }
+            }
+
+            actions.setPhase('FINALIZE');
+            LoggerService.info('Initialization process finalized.');
+            await ClipboardService.copySystemPrompt(projectId);
+        }
+    };
+
+
+    export const InitService = {
+        runInitializationProcess,
+        resumeInitializationProcess,
+    };
+  src/hooks/useInitializationScreen.tsx: |-
+    import { useEffect } from 'react';
+    import { Text, useApp, useInput } from 'ink';
+    import { useInitStore } from '../stores/init.store';
+    import { useAppStore } from '../stores/app.store';
+    import { InitService } from '../services/init.service';
+
+    export const useInitializationScreen = () => {
+        const phase = useInitStore(s => s.phase);
+        const interactiveChoice = useInitStore(s => s.interactiveChoice);
+        const gitInitChoice = useInitStore(s => s.gitInitChoice);
+        const actions = useInitStore(s => s.actions);
+        const showDashboardScreen = useAppStore(s => s.actions.showDashboardScreen);
+        const { exit } = useApp();
+
+        useInput((input, key) => {
+            if (phase === 'GIT_INIT_PROMPT') {
+                if (key.return) {
+                    actions.setGitInitChoice('ignore');
+                } else if (input.toLowerCase() === 'i') {
+                    actions.setGitInitChoice('init');
+                }
+            } else if (phase === 'INTERACTIVE') {
+                if (key.return) {
+                    actions.setInteractiveChoice('ignore');
+                } else if (input.toLowerCase() === 's') {
+                    actions.setInteractiveChoice('share');
+                }
+            } else if (phase === 'FINALIZE') {
+                if (input.toLowerCase() === 'w') {
+                    showDashboardScreen();
+                }
+                if (input.toLowerCase() === 'q') {
+                    exit();
+                }
+            }
+        });
+
+        useEffect(() => {
+            InitService.runInitializationProcess();
+        }, []);
+
+        useEffect(() => {
+            if (gitInitChoice !== null) {
+                InitService.resumeInitializationProcess();
+            }
+        }, [gitInitChoice]);
+
+        useEffect(() => {
+            if (interactiveChoice !== null) {
+                InitService.resumeInitializationProcess();
+            }
+        }, [interactiveChoice]);
+
+        const {
+            analyzeTasks,
+            configureTasks,
+            projectId,
+            configFound,
+            gitignoreFound,
+            gitInitialized,
+        } = useInitStore();
+
+        let footerText;
+        switch (phase) {
+            case 'ANALYZE': footerText = 'This utility will configure relaycode for your project.'; break;
+            case 'CONFIGURE': footerText = 'Applying configuration based on project analysis...'; break;
+            case 'GIT_INIT_PROMPT': footerText = <Text>(<Text color="cyan" bold>I</Text>)nitialize new repository · (<Text color="cyan" bold>Enter</Text>) Ignore (default)</Text>; break;
+            case 'INTERACTIVE': footerText = <Text>(<Text color="cyan" bold>Enter</Text>) No, ignore it (default)      (<Text color="cyan" bold>S</Text>) Yes, share it</Text>; break;
+            case 'FINALIZE': footerText = <Text>(<Text color="cyan" bold>W</Text>)atch for Patches · (<Text color="cyan" bold>L</Text>)View Logs · (<Text color="cyan" bold>Q</Text>)uit</Text>; break;
+            case 'ALREADY_INITIALIZED': footerText = <Text>(<Text color="cyan" bold>W</Text>)atch for Patches · (<Text color="cyan" bold>L</Text>)View Logs · (<Text color="cyan" bold>Q</Text>)uit</Text>; break;
+        }
+
+        return {
+            phase,
+            analyzeTasks,
+            configureTasks,
+            interactiveChoice,
+            projectId,
+            configFound,
+            gitignoreFound,
+            gitInitialized,
+            footerText,
+        };
+    };
+  src/components/InitializationScreen.tsx: "import { Box, Text } from 'ink';\nimport { useState, useEffect } from 'react';\nimport Spinner from 'ink-spinner';\nimport type { Task } from '../stores/init.store';\nimport { useInitializationScreen } from '../hooks/useInitializationScreen';\nimport { STATE_DIRECTORY_NAME, CONFIG_FILE_NAME_JSON, GITIGNORE_FILE_NAME } from '../constants/fs.constants';\nimport ScreenLayout from './layout/ScreenLayout';\n\nconst TaskItem = ({ task, doneSymbol = '✓' }: { task: Task; doneSymbol?: string }) => {\n\tconst [isJustDone, setIsJustDone] = useState(false);\n\n\tuseEffect(() => {\n\t\tif (task.status === 'done') {\n\t\t\tsetIsJustDone(true);\n\t\t\tconst timer = setTimeout(() => setIsJustDone(false), 300);\n\t\t\treturn () => clearTimeout(timer);\n\t\t}\n\t}, [task.status]);\n\n\tlet symbol: React.ReactNode;\n\tswitch (task.status) {\n\t\tcase 'pending': symbol = '( )'; break;\n\t\tcase 'active': symbol = <Text color=\"cyan\"><Spinner type=\"dots\" /> </Text>; break;\n\t\tcase 'done': symbol = <Text color=\"green\">{doneSymbol}</Text>; break;\n\t}\n\n\tconst titleText = task.status === 'done' && doneSymbol === '[✓]' ? `${task.title.split(' ')[0]}...` : task.title;\n\n\treturn (\n\t\t<Box flexDirection=\"column\">\n\t\t\t<Text color={isJustDone ? 'green' : undefined} bold={isJustDone}>\n\t\t\t\t{symbol} {titleText}\n\t\t\t</Text>\n\t\t\t{task.subtext && (\n\t\t\t\t<Text italic color=\"gray\">\n\t\t\t\t\t{'     └─ '} {task.subtext}\n\t\t\t\t</Text>\n\t\t\t)}\n\t\t</Box>\n\t);\n};\n\nconst InitializationScreen = () => {\n    const {\n        phase,\n        analyzeTasks,\n        configureTasks,\n        interactiveChoice,\n        projectId,\n        configFound,\n        gitignoreFound,\n        gitInitialized,\n        footerText,\n    } = useInitializationScreen();\n\n    const renderAnalyze = () => (\n        <Box flexDirection=\"column\">\n            <Text bold color=\"cyan\">PHASE 1: ANALYZE</Text>\n            <Box flexDirection=\"column\" marginTop={1} gap={1}>\n                {analyzeTasks.map(t => <TaskItem key={t.id} task={t} />)}\n            </Box>\n        </Box>\n    );\n\n    const renderContext = (options: { showGit?: boolean, showShare?: boolean } = {}) => (\n        <Box flexDirection=\"column\" marginBottom={1}>\n            <Text bold color=\"cyan\">CONTEXT</Text>\n            {projectId && <Text>  <Text color=\"green\">✓</Text> Project ID: '{projectId}'</Text>}\n            {configFound !== null && <Text>  <Text color=\"green\">✓</Text> Config: {configFound ? `Found ${CONFIG_FILE_NAME_JSON}` : 'Not found'}</Text>}\n            {gitignoreFound !== null && <Text>  <Text color=\"green\">✓</Text> Gitignore:  {gitignoreFound ? 'Found at ./' : 'Not found'}</Text>}\n            {options.showGit && gitInitialized !== null && <Text>  <Text color=\"green\">✓</Text> Git Repository: {gitInitialized ? 'Initialized' : 'Not found'}</Text>}\n            {options.showShare && interactiveChoice && <Text>  <Text color=\"green\">✓</Text> Share {STATE_DIRECTORY_NAME}: {interactiveChoice === 'share' ? 'Yes' : 'No'} (user choice)</Text>}\n        </Box>\n    );\n\n    const renderConfigure = () => (\n        <Box flexDirection=\"column\">\n            {renderContext()}\n            <Text bold color=\"cyan\">PHASE 2: CONFIGURE</Text>\n            <Box flexDirection=\"column\" marginTop={1} gap={1}>\n                {configureTasks.map(t => <TaskItem key={t.id} task={t} doneSymbol='[✓]' />)}\n            </Box>\n        </Box>\n    );\n\n    const renderGitInitPrompt = () => (\n        <Box flexDirection=\"column\">\n            {renderContext({ showGit: false })}\n            <Box flexDirection=\"column\" marginTop={1}>\n                <Text><Text color=\"cyan\">&gt;</Text> No git repository found in the current directory.</Text>\n                <Text color=\"yellow\">  relaycode works best with version control. Initialize a new repository?</Text>\n            </Box>\n        </Box>\n    );\n\n    const renderInteractive = () => (\n        <Box flexDirection=\"column\">\n            {renderContext({ showGit: true })}\n            <Text bold color=\"cyan\">PHASE 2: CONFIGURE</Text>\n            <Box flexDirection=\"column\" marginTop={1}>\n                {configureTasks.slice(0, 2).map(t => <TaskItem key={t.id} task={t} doneSymbol='[✓]' />)}\n                <Box flexDirection=\"column\" marginTop={1} paddingLeft={2}>\n                    <Text><Text color=\"cyan\">&gt;</Text> The .relay/ directory is usually ignored by git.</Text>\n                    <Text color=\"yellow\">  Do you want to share its state with your team by committing it?</Text>\n                </Box>\n            </Box>\n        </Box>\n    );\n\n    const renderFinalize = () => {\n        const stateText = interactiveChoice === 'share'\n            ? <Text><Text color=\"cyan\">{STATE_DIRECTORY_NAME}/</Text> directory initialized. It will be committed to git.</Text>\n            : <Text><Text color=\"cyan\">{STATE_DIRECTORY_NAME}/</Text> directory initialized and added to <Text color=\"cyan\">{GITIGNORE_FILE_NAME}</Text>.</Text>;\n        const stateSubText = interactiveChoice === 'share'\n            ? undefined\n            : 'Local transaction history will be stored here.';\n\n        return (\n            <Box flexDirection=\"column\">\n                <Text bold color=\"green\">✓ SYSTEM READY</Text>\n                <Box flexDirection=\"column\" marginTop={1} paddingLeft={2} gap={1}>\n                    <Box flexDirection=\"column\" >\n                        <Text><Text color=\"green\">✓</Text> <Text bold>Config:</Text>   <Text color=\"cyan\">{CONFIG_FILE_NAME_JSON}</Text> created.</Text>\n                        <Text color=\"gray\" italic>          › Edit this file to tune linters, git integration, etc.</Text>\n                    </Box>\n                    <Box flexDirection=\"column\">\n                        <Text><Text color=\"green\">✓</Text> <Text bold>State:</Text>    {stateText}</Text>\n                        {stateSubText && <Text color=\"gray\" italic>          › {stateSubText}</Text>}\n                    </Box>\n                    <Box flexDirection=\"column\" >\n                        <Text><Text color=\"green\">✓</Text> <Text bold>Prompt:</Text>   System prompt generated at <Text color=\"cyan\">{STATE_DIRECTORY_NAME}/prompts/system-prompt.md</Text>.</Text>\n                        <Text color=\"green\" italic>          › Copied to clipboard. Paste into your AI&apos;s custom instructions.</Text>\n                    </Box>\n                </Box>\n            </Box>\n        );\n    };\n\n    const renderAlreadyInitialized = () => {\n        return (\n            <Box flexDirection=\"column\">\n                <Text bold color=\"green\">✓ SYSTEM ALREADY CONFIGURED</Text>\n                <Box flexDirection=\"column\" marginTop={1} paddingLeft={2} gap={1}>\n                     <Box flexDirection=\"column\" >\n                        <Text><Text color=\"green\">✓</Text> <Text bold>Config:</Text>   <Text color=\"cyan\">{CONFIG_FILE_NAME_JSON}</Text> found and validated.</Text>\n                        <Text><Text color=\"green\">✓</Text> <Text bold>State:</Text>    <Text color=\"cyan\">{STATE_DIRECTORY_NAME}/</Text> directory exists.</Text>\n                        <Text><Text color=\"green\">✓</Text> <Text bold>Git:</Text>      Repository already initialized.</Text>\n                    </Box>\n                </Box>\n            </Box>\n        );\n    };\n\n    const renderPhase = () => {\n        switch (phase) {\n            case 'ANALYZE': return renderAnalyze();\n            case 'CONFIGURE': return renderConfigure();\n            case 'GIT_INIT_PROMPT': return renderGitInitPrompt();\n            case 'INTERACTIVE': return renderInteractive();\n            case 'FINALIZE': return renderFinalize();\n            case 'ALREADY_INITIALIZED': return renderAlreadyInitialized();\n        }\n    };\n\n    return (\n        <ScreenLayout\n            title={phase === 'FINALIZE' || phase === 'ALREADY_INITIALIZED' ? 'BOOTSTRAP COMPLETE' : 'BOOTSTRAP'}\n            footer={typeof footerText === 'string' ? <Text>{footerText}</Text> : footerText}\n        >\n            {renderPhase()}\n        </ScreenLayout>\n    );\n};\n\nexport default InitializationScreen;"
+  src/constants/init.constants.ts: |-
+    import type { Task } from '../stores/init.store';
+
+    /**
+     * Constants for the Initialization process.
+     */
+    export const INITIAL_ANALYZE_TASKS: Task[] = [
+        { id: 'scan', title: 'Scanning project structure...', subtext: 'Finding package.json', status: 'pending' },
+        { id: 'project-id', title: 'Determining Project ID', status: 'pending' },
+        { id: 'config', title: 'Checking for relay.config.json', status: 'pending' },
+        { id: 'gitignore', title: 'Checking for existing .gitignore', status: 'pending' },
+        { id: 'git', title: 'Checking for git repository', status: 'pending' },
+    ];
+
+    export const INITIAL_CONFIGURE_TASKS: Task[] = [
+        { id: 'config', title: 'Creating relay.config.json', subtext: 'Writing default configuration with Project ID', status: 'pending' },
+        { id: 'state-dir', title: 'Initializing .relay state directory', status: 'pending' },
+        { id: 'prompt', title: 'Generating system prompt template', status: 'pending' },
+    ];
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 1

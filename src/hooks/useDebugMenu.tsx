@@ -98,7 +98,7 @@ const useDebugMenuActions = () => {
             action: () => {
                 initActions.resetInit();
                 initActions.setTasks(INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS);
-                initActions.setAnalysisResults('relaycode-tui', true, false);
+                initActions.setAnalysisResults('relaycode-tui', true, false, false);
                 initActions.setPhase('GIT_INIT_PROMPT');
                 appActions.showInitScreen();
             },

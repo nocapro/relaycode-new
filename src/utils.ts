@@ -11,7 +11,7 @@ let currentDimensions: Dimensions = {
 };
 
 let listenerAttached = false;
-let debounceTimeout: NodeJS.Timeout | null = null;
+let debounceTimeout: ReturnType<typeof setTimeout> | null = null;
 
 const updateAndNotify = () => {
     const newDimensions = {

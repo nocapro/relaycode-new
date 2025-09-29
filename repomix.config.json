@@ -28,9 +28,10 @@
     "eslint.config.js",
     "tsconfig.json",
     "index.tsx",
-    "src"
+    // "src",
+    // "relaycode.old/src",
     // "docs/relaycode-tui/splash-screen.readme.md",
-    // "docs/relaycode-tui/initialization-screen.readme.md"
+    "docs/relaycode-tui/initialization-screen.readme.md",
     // "docs/relaycode-tui/dashboard-screen.readme.md"
     // "docs/relaycode-tui/global-help-screen.readme.md"
 
@@ -43,6 +44,32 @@
     // "docs/relaycode-tui/git-commit-screen.readme.md",
     // "docs/relaycode-tui/transaction-detail-screen.readme.md",
     // "docs/relaycode-tui/transaction-history-screen.readme.md"
+    "docs/relaycode-tui/initialization-screen.readme.md",
+    "src/components/InitializationScreen.tsx",
+    "src/hooks/useInitializationScreen.tsx",
+    "src/services/init.service.ts",
+    "src/stores/init.store.ts",
+    "src/constants/init.constants.ts",
+    "src/App.tsx",
+    "index.tsx",
+    "package.json",
+    "src/components/layout/ScreenLayout.tsx",
+    "src/services/logger.service.ts",
+    "src/services/clipboard.service.ts",
+    "src/hooks/useDebugMenu.tsx",
+    "src/types/domain.types.ts",
+    "relaycode.old/src/commands/init.ts",
+    "relaycode.old/src/core/config.ts",
+    "relaycode.old/src/core/prompt-generator.ts",
+    "relaycode.old/src/utils/fs.ts",
+    "relaycode.old/src/utils/constants.ts",
+    "relaycode.old/src/utils/shell.ts",
+    "relaycode.old/src/commands/git-commit.ts",
+
+    "src/constants/fs.constants.ts",
+    "src/services/shell.service.ts",
+    "src/types/config.types.ts",
+    "src/services/prompt.service.ts"
   ],
   "ignore": {
     "useGitignore": true,

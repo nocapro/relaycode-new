@@ -1,6 +1,6 @@
 {
   "$schema": "https://relay.noca.pro/schema.json",
-  "projectId": "relaycode-tui",
+  "projectId": "relaycode-new",
   "core": {
     "logLevel": "info",
     "enableNotifications": true,
@@ -14,9 +14,9 @@
     "bulkTimeout": 30000
   },
   "patch": {
-    "approvalMode": "auto",
+    "approvalMode": "manual",
     "approvalOnErrorCount": 0,
-    "linter": "bun tsc --noEmit",
+    "linter": "",
     "preCommand": "",
     "postCommand": "",
     "minFileChanges": 0
