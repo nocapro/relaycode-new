@@ -3,7 +3,6 @@ import { useInput } from 'ink';
 import { useLogStore } from '../stores/log.store';
 import { useViewStore } from '../stores/view.store';
 import { useViewport } from './useViewport';
-import { LoggerService } from '../services/logger.service';
 import { DEBUG_LOG_MODES } from '../constants/log.constants';
 import { OVERLAYS } from '../constants/view.constants';
 import { UI_CONFIG } from '../config/ui.config';
@@ -73,13 +72,6 @@ export const useDebugLogScreen = () => {
             }
         }
     });
-
-    useEffect(() => {
-        LoggerService.startSimulator();
-        return () => {
-            LoggerService.stopSimulator();
-        };
-    }, []);
 
     const logsInView = filteredLogs.slice(viewOffset, viewOffset + viewportHeight);
 

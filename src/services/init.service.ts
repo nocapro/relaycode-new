@@ -4,7 +4,7 @@ import { useInitStore } from '../stores/init.store';
 import { INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS } from '../constants/init.constants';
 import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME, GITIGNORE_FILE_NAME, GITIGNORE_COMMENT, SYSTEM_PROMPT_FILE_NAME } from '../constants/fs.constants';
 import { LoggerService } from './logger.service';
-import { executeShellCommand } from './shell.service';
+import { ShellService } from './shell.service';
 import { getSystemPrompt } from './prompt.service';
 import { ClipboardService } from './clipboard.service';
 
@@ -41,7 +41,7 @@ const getProjectId = async (): Promise<{ id: string, from: 'package.json' | 'dir
 };
 
 const isGitRepository = async (): Promise<boolean> => {
-    const gitCheck = await executeShellCommand('git rev-parse --is-inside-work-tree', CWD);
+    const gitCheck = await ShellService.executeShellCommand('git rev-parse --is-inside-work-tree', CWD);
     return gitCheck.exitCode === 0;
 };
 
@@ -123,7 +123,7 @@ const resumeInitializationProcess = async () => {
     if (gitInitChoice !== null && interactiveChoice === null) {
         if (gitInitChoice === 'init') {
             LoggerService.info('User chose to initialize git repository.');
-            const result = await executeShellCommand('git init', CWD);
+            const result = await ShellService.executeShellCommand('git init', CWD);
             if (result.exitCode === 0) {
                 LoggerService.info('Git repository initialized successfully.');
                 useInitStore.getState().actions.setGitInitialized(true);

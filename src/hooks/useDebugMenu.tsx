@@ -234,7 +234,7 @@ const useDebugMenuActions = () => {
             action: () => {
                 // Use tx '2' which is the success case in prepareTransactionForReview
                 reviewActions.load('2');
-                reviewActions.startApplySimulation('2', 'success');
+                reviewActions.startProcessing('2');
             },
         },
         {
@@ -242,7 +242,7 @@ const useDebugMenuActions = () => {
             action: () => {
                 // Use tx '1' which is the failure case in prepareTransactionForReview
                 reviewActions.load('1');
-                reviewActions.startApplySimulation('1', 'failure');
+                reviewActions.startProcessing('1');
             },
         },
         {

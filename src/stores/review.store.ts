@@ -3,10 +3,11 @@ import { useAppStore } from './app.store';
 import { useTransactionStore } from './transaction.store';
 import { useViewStore } from './view.store';
 import { AiService } from '../services/ai.service';
-import { ReviewService, type SimulationResult } from '../services/review.service';
+import { ReviewService } from '../services/review.service';
 import { INITIAL_APPLY_STEPS, PATCH_STATUS, REVIEW_BODY_VIEWS, BULK_INSTRUCT_OPTIONS, BULK_REPAIR_OPTIONS, INITIAL_AI_PROCESSING_STEPS } from '../constants/review.constants';
-import { sleep } from '../utils';
-import type { FileReviewStatus } from '../types/domain.types';
+import type { FileReviewStatus, ScriptResult } from '../types/domain.types';
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export interface ApplyStep {
     id: string;
@@ -24,6 +25,12 @@ export type ApplyUpdate =
     | { type: 'UPDATE_STEP'; payload: { id: string; status: ApplyStep['status']; duration?: number; details?: string } }
     | { type: 'ADD_SUBSTEP'; payload: { parentId: string; substep: Omit<ApplyStep, 'substeps'> } }
     | { type: 'UPDATE_SUBSTEP'; payload: { parentId: string; substepId: string; status: ApplyStep['status']; title?: string } };
+
+export interface SimulationResult {
+    patchStatus: PatchStatus;
+    fileReviewStates: Map<string, { status: FileReviewStatus; error?: string }>;
+    scriptResults?: ScriptResult[];
+}
 
 interface ReviewState {
     patchStatus: PatchStatus;
@@ -53,7 +60,7 @@ interface ReviewState {
         setBodyView: (view: ReviewBodyView) => void;
         approve: () => void;
         rejectTransaction: () => void;
-        startApplySimulation: (transactionId: string, scenario: 'success' | 'failure') => void;
+        startProcessing: (transactionId: string) => void;
         tryRepairFile: (fileId: string) => void;
         showBulkRepair: () => void;
         executeBulkRepairOption: (option: number) => Promise<void>;
@@ -158,12 +165,13 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
                 useAppStore.getState().actions.showDashboardScreen();
             }
         },
-        startApplySimulation: async (transactionId, scenario) => {
+        startProcessing: async (transactionId) => {
             const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
-            if (!transaction?.files) return;
+            if (!transaction) return;
 
             const { showReviewProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
             const { updateApplyStep, addApplySubstep, updateApplySubstep } = get().actions;
+            const { updateTransaction } = useTransactionStore.getState().actions;
 
             useViewStore.getState().actions.setSelectedTransactionId(transaction.id);
             set({
@@ -175,7 +183,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
             });
 
             showReviewProcessingScreen();
-            const simulationGenerator = ReviewService.runApplySimulation(transaction.files, scenario);
+            const simulationGenerator = ReviewService.startPatchApplicationProcess(transactionId);
             let simulationResult: SimulationResult;
 
             // Manually iterate to get the return value from the async generator
@@ -196,12 +204,15 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
                 }
             }
 
-            await sleep(1000);
+            // await sleep(1000); // UI delay removed for now
             set({
                 processingStartTime: null,
                 fileReviewStates: simulationResult.fileReviewStates,
                 patchStatus: simulationResult.patchStatus,
             });
+            if (simulationResult.scriptResults) {
+                updateTransaction(transactionId, { scripts: simulationResult.scriptResults });
+            }
             showReviewScreen();
         },
         tryRepairFile: (fileId) => {
@@ -335,7 +346,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
                     set({ bodyView: REVIEW_BODY_VIEWS.NONE });
                     failedFiles.forEach(f => get().actions.updateFileReviewStatus(f.id, 'RE_APPLYING'));
                     const results = await ReviewService.runBulkReapply(failedFiles);
-                    results.forEach(result => {
+                    results.forEach((result: { id: string; status: FileReviewStatus; error?: string }) => {
                         get().actions.updateFileReviewStatus(
                             result.id, result.status, result.error,
                         );

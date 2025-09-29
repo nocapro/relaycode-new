@@ -9,8 +9,9 @@ export type { Transaction };
 interface TransactionState {
     transactions: Transaction[];
     actions: {
-        loadTransactions: () => void;
+        loadTransactions: () => Promise<void>;
         updateTransactionStatus: (id: string, status: TransactionStatus) => void;
+        updateTransaction: (id: string, updates: Partial<Transaction>) => void;
         addTransaction: (transaction: Transaction) => void;
         clearTransactions: () => void;
     };
@@ -19,14 +20,21 @@ interface TransactionState {
 export const useTransactionStore = create<TransactionState>((set) => ({
     transactions: [],
     actions: {
-        loadTransactions: () => {
-            const transactions = TransactionService.getAllTransactions();
+        loadTransactions: async () => {
+            const transactions = await TransactionService.getAllTransactions();
             set({ transactions });
         },
         updateTransactionStatus: (id, status) => {
             set(state => ({
                 transactions: state.transactions.map(tx =>
                     tx.id === id ? { ...tx, status, timestamp: Date.now() } : tx,
+                ),
+            }));
+        },
+        updateTransaction: (id, updates) => {
+            set(state => ({
+                transactions: state.transactions.map(tx =>
+                    tx.id === id ? { ...tx, ...updates } : tx,
                 ),
             }));
         },

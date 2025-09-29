@@ -9,9 +9,9 @@ import { useTransactionStore } from './src/stores/transaction.store';
 import { useCommitStore } from './src/stores/commit.store';
 import { useNotificationStore } from './src/stores/notification.store';
 
-const main = () => {
+const main = async () => {
     // Initialize stores
-    useTransactionStore.getState().actions.loadTransactions();
+    await useTransactionStore.getState().actions.loadTransactions();
     const args = process.argv.slice(2);
 
     if (args[0] === 'debug-screen' && args[1]) {
@@ -28,7 +28,7 @@ const main = () => {
                 break;
             case 'ReviewProcessingScreen':
                 useReviewStore.getState().actions.load('1'); // Tx '1' is failure case
-                useReviewStore.getState().actions.startApplySimulation('1', 'failure');
+                useReviewStore.getState().actions.startProcessing('1');
                 break;
             case 'ReviewScreen':
                 useReviewStore.getState().actions.load('1');
@@ -86,4 +86,8 @@ const main = () => {
     }
 };
 
-main();
+main().catch((err) => {
+    // eslint-disable-next-line no-console
+    console.error('Unhandled error during application startup:', err);
+    process.exit(1);
+});

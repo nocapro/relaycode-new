@@ -103,7 +103,7 @@ const processClipboardContent = async (forceValidPatch?: boolean) => {
         LoggerService.debug(`Starting apply simulation for new transaction ${newTransaction.id}`);
         // Forcing 'success' scenario for pasted patches. The simulation itself can
         // result in a failure state which is then handled by the review screen.
-        useReviewStore.getState().actions.startApplySimulation(newTransaction.id, 'success');
+        useReviewStore.getState().actions.startProcessing(newTransaction.id);
 
         useNotificationStore.getState().actions.show({
             type: 'info',

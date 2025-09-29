@@ -1,0 +1,151 @@
+import { konro } from 'konro';
+import type { FileOperation, FileSnapshot, StateFile } from 'relaycode-core';
+import { normalizeGitCommitMsg } from 'relaycode-core';
+import path from 'path';
+import { promises as fs } from 'fs';
+import type { OnDemandDbContext } from 'konro';
+import { LoggerService } from './logger.service';
+
+// --- Konro DB Setup (adapted from relaycode.old/src/core/db.ts) ---
+
+const getStateDirectory = (cwd: string = process.cwd()): string => {
+  return path.join(cwd, '.relay');
+};
+
+export const relaySchema = konro.createSchema({
+  tables: {
+    transactions: {
+      id: konro.id(),
+      uuid: konro.string({ unique: true }),
+      projectId: konro.string(),
+      createdAt: konro.string(), // store as ISO string
+      linesAdded: konro.number({ optional: true }),
+      linesRemoved: konro.number({ optional: true }),
+      linesDifference: konro.number({ optional: true }),
+      gitCommitMsg: konro.string({ optional: true }),
+      gitCommittedAt: konro.string({ optional: true }),
+      promptSummary: konro.string({ optional: true }),
+      reasoning: konro.object<string[]>(),
+      operations: konro.object<FileOperation[]>(),
+      snapshot: konro.object<FileSnapshot>(),
+      approved: konro.boolean(),
+      status: konro.string(), // 'pending', 'committed', 'undone'
+    },
+  },
+  relations: () => ({}),
+});
+
+export type RelaySchema = typeof relaySchema;
+type TransactionRecord = RelaySchema['base']['transactions'];
+
+function toStateFile(record: TransactionRecord): StateFile {
+  return record as unknown as StateFile;
+}
+
+function fromStateFile(stateFile: StateFile): Omit<TransactionRecord, 'id' | 'status'> {
+  if (!stateFile.uuid) {
+    throw new Error('StateFile must have a valid UUID');
+  }
+
+  return {
+    ...stateFile,
+    uuid: stateFile.uuid,
+    linesAdded: stateFile.linesAdded ?? null,
+    linesRemoved: stateFile.linesRemoved ?? null,
+    linesDifference: stateFile.linesDifference ?? null,
+    gitCommitMsg: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? null,
+    gitCommittedAt: (stateFile as any).gitCommittedAt ?? null,
+    promptSummary: stateFile.promptSummary ?? null,
+  };
+}
+
+const dbInstances = new Map<string, OnDemandDbContext<RelaySchema>>();
+
+function getDb(cwd: string = process.cwd()): OnDemandDbContext<RelaySchema> {
+  const resolvedCwd = path.resolve(cwd);
+  const existingInstance = dbInstances.get(resolvedCwd);
+  if (existingInstance) {
+    return existingInstance;
+  }
+
+  const dbDir = getStateDirectory(resolvedCwd);
+
+  const adapter = konro.createFileAdapter({
+    format: 'yaml',
+    perRecord: { dir: path.join(dbDir, 'transactions') },
+    mode: 'on-demand',
+  });
+
+  const db = konro.createDatabase({ schema: relaySchema, adapter });
+  const newInstance = db as OnDemandDbContext<RelaySchema>;
+  dbInstances.set(resolvedCwd, newInstance);
+  return newInstance;
+}
+
+// --- State Management (adapted from relaycode.old/src/core/state.ts) ---
+
+const sortByDateDesc = (a: { createdAt: string | Date }, b: { createdAt: string | Date }) => {
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+};
+
+const writePendingState = async (state: StateFile, cwd: string = process.cwd()): Promise<void> => {
+  if (!state.uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(state.uuid)) {
+    LoggerService.error(`Fatal: Invalid UUID provided for writePendingState: ${state.uuid}`);
+    throw new Error(`Invalid UUID: ${state.uuid}`);
+  }
+
+  const db = getDb(cwd);
+  await db.delete('transactions').where((r) => r.uuid === state.uuid && r.status === 'pending');
+
+  const data = { ...fromStateFile(state), status: 'pending' };
+  await db.insert('transactions', data as any);
+};
+
+const commitState = async (uuid: string, cwd: string = process.cwd()): Promise<void> => {
+  const db = getDb(cwd);
+  const updated = await db.update('transactions').set({ status: 'committed' }).where({ uuid, status: 'pending' });
+
+  if (updated.length === 0) {
+    LoggerService.warn(`Could not find pending transaction with uuid ${uuid} to commit.`);
+  }
+};
+
+const deletePendingState = async (uuid: string, cwd: string = process.cwd()): Promise<void> => {
+  if (!uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(uuid)) {
+    LoggerService.error(`Fatal: Invalid UUID provided for deletePendingState: ${uuid}`);
+    return;
+  }
+
+  const db = getDb(cwd);
+  // On rollback, we mark as 'undone' instead of deleting.
+  const updated = await db.update('transactions').set({ status: 'undone' }).where({ uuid, status: 'pending' });
+  if (updated.length === 0) {
+    LoggerService.debug(`Could not find pending transaction with uuid ${uuid} to mark as undone.`);
+  }
+};
+
+const readAllStateFiles = async (cwd: string = process.cwd()): Promise<StateFile[]> => {
+    const stateDir = getStateDirectory(cwd);
+    try {
+        await fs.access(stateDir);
+    } catch {
+        return []; // State directory does not exist
+    }
+
+    const db = getDb(cwd);
+    const records = await db.query().from('transactions').where(r => r.status !== 'pending').all();
+
+    if (!records) return [];
+
+    const validResults = records.map(toStateFile);
+    validResults.sort(sortByDateDesc);
+
+    return validResults;
+};
+
+export const PersistenceService = {
+    writePendingState,
+    commitState,
+    deletePendingState,
+    readAllStateFiles,
+};

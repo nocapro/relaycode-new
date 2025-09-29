@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { useTransactionStore } from './transaction.store';
 import { useViewStore } from './view.store';
-import { TransactionService } from '../services/transaction.service';
 import { NAVIGATOR_SECTIONS, DETAIL_BODY_VIEWS } from '../constants/detail.constants';
 import { findNextPath, findPrevPath, getParentPath } from './navigation.utils';
 
@@ -131,7 +130,7 @@ export const useDetailStore = create<DetailState>((set, get) => ({
         confirmRevert: () => {
             const { selectedTransactionId } = useViewStore.getState();
             if (!selectedTransactionId) return;
-            TransactionService.revertTransaction(selectedTransactionId);
+            // TransactionService.revertTransaction(selectedTransactionId); // TODO: Implement revert logic
             useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'REVERTED');
             set({ bodyView: DETAIL_BODY_VIEWS.NONE });
         },

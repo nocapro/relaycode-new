@@ -24,6 +24,11 @@ export const allMockTransactions: Transaction[] = [
             { id: '1-2', type: 'MOD', path: 'src/utils/logger.ts', linesAdded: 0, linesRemoved: 0, diff: '', strategy: 'standard-diff' },
             { id: '1-3', type: 'MOD', path: 'src/commands/apply.ts', linesAdded: 0, linesRemoved: 0, diff: '', strategy: 'standard-diff' },
         ],
+        operations: [
+            { type: 'write', path: 'src/core/transaction.ts', content: '--- a/src/core/transaction.ts\n+++ b/src/core/transaction.ts\n@@ -15,7 +15,7 @@ export class Transaction {\n   }\n\n-  calculateChanges(): ChangeSet {\n+  computeDelta(): ChangeSet {\n     return this.changes;\n   }\n }', patchStrategy: 'replace' },
+            { type: 'write', path: 'src/utils/logger.ts', content: '--- a/src/utils/logger.ts\n+++ b/src/utils/logger.ts\n@@ -10,7 +10,7 @@\n-const NON_EXISTENT_LINE = "foo";\n+const a_new_line = "bar";', patchStrategy: 'standard-diff' },
+            { type: 'write', path: 'src/commands/apply.ts', content: '// New apply content', patchStrategy: 'replace' },
+        ],
         stats: { files: 3, linesAdded: 18, linesRemoved: 5 },
     },
     {
@@ -37,6 +42,10 @@ export const allMockTransactions: Transaction[] = [
         files: [
             { id: '2-1', type: 'MOD', path: 'src/core/clipboard.ts', linesAdded: 15, linesRemoved: 8, diff: '--- a/src/core/clipboard.ts\n+++ b/src/core/clipboard.ts\n@@ -1,5 +1,6 @@\n import { copy as copyToClipboard } from \'clipboardy\';', strategy: 'replace' },
             { id: '2-2', type: 'MOD', path: 'src/utils/shell.ts', linesAdded: 7, linesRemoved: 3, diff: '--- a/src/utils/shell.ts\n+++ b/src/utils/shell.ts', strategy: 'standard-diff' },
+        ],
+        operations: [
+            { type: 'write', path: 'src/core/clipboard.ts', content: '--- a/src/core/clipboard.ts\n+++ b/src/core/clipboard.ts\n@@ -1,5 +1,6 @@\n import { copy as copyToClipboard } from \'clipboardy\';', patchStrategy: 'replace' },
+            { type: 'write', path: 'src/utils/shell.ts', content: '--- a/src/utils/shell.ts\n+++ b/src/utils/shell.ts', patchStrategy: 'standard-diff' },
         ],
         stats: { files: 2, linesAdded: 22, linesRemoved: 11 },
         scripts: [
@@ -56,6 +65,11 @@ export const allMockTransactions: Transaction[] = [
             { id: '3-1', type: 'MOD', path: 'src/core/transaction.ts', linesAdded: 18, linesRemoved: 5, diff: '... diff ...' },
             { id: '3-2', type: 'MOD', path: 'src/utils/logger.ts', linesAdded: 7, linesRemoved: 3, diff: '... diff ...' },
             { id: '3-3', type: 'DEL', path: 'src/utils/old-helper.ts', linesAdded: 0, linesRemoved: 30, diff: '... diff ...' },
+        ],
+        operations: [
+            { type: 'write', path: 'src/core/transaction.ts', content: '// New transaction content', patchStrategy: 'replace' },
+            { type: 'write', path: 'src/utils/logger.ts', content: '// New logger content', patchStrategy: 'replace' },
+            { type: 'delete', path: 'src/utils/old-helper.ts' },
         ],
         stats: { files: 3, linesAdded: 25, linesRemoved: 38 },
     },

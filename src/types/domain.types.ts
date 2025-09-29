@@ -1,3 +1,5 @@
+import type { FileOperation } from 'relaycode-core';
+
 // --- Core Domain Models ---
 
 /** The type of change applied to a file. */
@@ -23,7 +25,7 @@ export interface FileItem {
     linesAdded: number;
     linesRemoved: number;
     type: FileChangeType;
-    strategy?: 'replace' | 'standard-diff';
+    strategy?: 'replace' | 'standard-diff' | 'search-replace';
 }
 
 /** The lifecycle status of a transaction. */
@@ -55,4 +57,5 @@ export interface Transaction {
         linesAdded: number;
         linesRemoved: number;
     };
+    operations?: FileOperation[];
 }

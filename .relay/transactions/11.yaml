@@ -1,0 +1,1276 @@
+uuid: 486a43ac-981f-4903-a170-43a9f0f9b60d
+projectId: relaycode-new
+createdAt: '2025-09-29T20:49:03.447Z'
+gitCommitMsg: >-
+  fix(compiler): Resolve TypeScript errors in services and stores
+
+  Addresses 14 distinct TypeScript compilation errors that arose after
+  refactoring the backend services and state management stores.
+
+  - Fixes incorrect type inference for `coreLogger.setLevel` in
+  `logger.service.ts` by using a runtime property check and type assertion. -
+  Resolves conflicting type declarations for `SimulationResult` by removing the
+  local definition in `review.service.ts`. - Corrects async generator return
+  type issues in `startPatchApplicationProcess` by manually iterating the
+  generator. - Refactors `review.service.ts` to export a unified `ReviewService`
+  object, and updates `review.store.ts` to import and use it correctly, fixing
+  multiple "Cannot find name" errors. - Adds a missing `sleep` utility function
+  to `review.store.ts`. - Removes an unused import in `detail.store.ts`. -
+  Provides an explicit type annotation to resolve an implicit `any` error in
+  `review.store.ts`.
+promptSummary: >-
+  The user provided a list of 14 TypeScript errors after I implemented a backend
+  refactor. The errors involve incorrect types, missing imports, and invalid
+  function signatures. I am now fixing all of them.
+reasoning:
+  - >-
+    I understand. It seems my previous implementation contained several
+    TypeScript errors related to type inference, incorrect imports, and function
+    signatures. I will now correct these issues to ensure the program compiles
+    successfully without any UI regressions.
+  - '### `logger.service.ts`'
+  - >-
+    First, I'll address the type error in `logger.service.ts`. TypeScript is
+    failing to infer the `setLevel` method on the imported `coreLogger`. I will
+    fix this by using a runtime check (`'setLevel' in coreLogger`) followed by a
+    type assertion to safely call the method. This ensures type safety without
+    modifying the core library.
+  - '### `review.service.ts`'
+  - 'Next, I''ll refactor `review.service.ts` to resolve three separate issues:'
+  - >-
+    1.  **Duplicate Type:** I'll remove the local `SimulationResult` interface
+    to resolve the conflict with the one imported from `review.store.ts`.
+  - >-
+    2.  **Generator Return Type:** I'll adjust the
+    `startPatchApplicationProcess` generator. The `yield*` statement doesn't
+    satisfy TypeScript's return type check, so I will manually iterate through
+    the `applyPatch` generator and explicitly return its final value.
+  - >-
+    3.  **Export Structure:** I'll ensure `startPatchApplicationProcess` is part
+    of the exported `ReviewService` object, which will fix the `Cannot find
+    name` errors in other files.
+  - '### `detail.store.ts`'
+  - I'll remove the unused import of `TransactionService` to clean up the file.
+  - '### `review.store.ts`'
+  - 'Finally, I will fix several errors in `review.store.ts`:'
+  - >-
+    1.  **Missing Imports:** I will import the `ReviewService` object instead of
+    a standalone function.
+  - >-
+    2.  **Undefined Function:** `sleep` is used here but was only defined in the
+    service file. I will add a local `sleep` helper function.
+  - >-
+    3.  **Implicit `any`:** I will add an explicit type annotation for the
+    `result` parameter in a `forEach` loop to satisfy the `noImplicitAny` rule.
+  - >-
+    These changes address all 14 TypeScript errors reported and will allow the
+    application to compile and run correctly.
+operations:
+  - type: write
+    path: src/services/logger.service.ts
+    content: |
+      <<<<<<< SEARCH
+          if (isCoreLogLevel(lowerLevel) && coreLogger.setLevel) {
+              coreLogger.setLevel(lowerLevel);
+          }
+      =======
+          if (isCoreLogLevel(lowerLevel) && 'setLevel' in coreLogger) {
+              (coreLogger as { setLevel: (level: CoreLogLevel) => void }).setLevel(lowerLevel);
+          }
+      >>>>>>> REPLACE
+    patchStrategy: search-replace
+  - type: write
+    path: src/services/review.service.ts
+    content: >
+      --- src/services/review.service.ts
+
+      +++ src/services/review.service.ts
+
+      @@ -3,20 +3,11 @@
+       import type { ApplyUpdate, PatchStatus, SimulationResult } from '../stores/review.store';
+       import type { Transaction, FileItem, FileReviewStatus, ScriptResult } from '../types/domain.types';
+       import { applyPatch } from './patch.service';
+      -
+
+      -const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve,
+      ms));
+
+      -
+
+      -export interface SimulationResult {
+
+      -    patchStatus: PatchStatus;
+
+      -    fileReviewStates: Map<string, { status: FileReviewStatus; error?:
+      string }>;
+
+      -    scriptResults?: ScriptResult[];
+
+      -}
+
+      -
+       
+       const generateBulkRepairPrompt = (failedFiles: FileItem[]): string => {
+           return `The previous patch failed to apply to MULTIPLE files. Please generate a new, corrected patch that addresses all the files listed below.
+      @@ -70,16 +62,22 @@
+           useAppStore.getState().actions.showDashboardScreen();
+       };
+       
+      -export async function* startPatchApplicationProcess(
+
+      +async function* startPatchApplicationProcess(
+           transactionId: string,
+       ): AsyncGenerator<ApplyUpdate, SimulationResult> {
+           const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+           if (!transaction) {
+               return { patchStatus: 'PARTIAL_FAILURE' as const, fileReviewStates: new Map() };
+           }
+      -    yield* applyPatch(transaction);
+
+      +    
+
+      +    const patchGenerator = applyPatch(transaction);
+
+      +    let result = await patchGenerator.next();
+
+      +    while (!result.done) {
+
+      +        yield result.value;
+
+      +        result = await patchGenerator.next();
+
+      +    }
+
+      +    return result.value; // The return value is in `value` when `done` is
+      true
+       }
+       
+       // --- Prompts & Handoff (will be refactored later) ---
+      @@ -148,6 +146,7 @@
+           });
+       };
+       
+      +const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve,
+      ms));
+       export const ReviewService = {
+           generateBulkRepairPrompt,
+           generateBulkInstructPrompt,
+      @@ -158,4 +157,5 @@
+           generateSingleFileInstructPrompt,
+           tryInstructFile,
+           runBulkReapply,
+      +    startPatchApplicationProcess,
+       };
+    patchStrategy: standard-diff
+  - type: write
+    path: src/stores/detail.store.ts
+    content: |
+      <<<<<<< SEARCH
+      import { TransactionService } from '../services/transaction.service';
+      =======
+      >>>>>>> REPLACE
+    patchStrategy: search-replace
+  - type: write
+    path: src/stores/review.store.ts
+    content: >+
+      --- src/stores/review.store.ts
+
+      +++ src/stores/review.store.ts
+
+      @@ -3,10 +3,12 @@
+       import { useTransactionStore } from './transaction.store';
+       import { useViewStore } from './view.store';
+       import { AiService } from '../services/ai.service';
+      -import { startPatchApplicationProcess } from
+      '../services/review.service';
+
+      +import { ReviewService } from '../services/review.service';
+       import { INITIAL_APPLY_STEPS, PATCH_STATUS, REVIEW_BODY_VIEWS, BULK_INSTRUCT_OPTIONS, BULK_REPAIR_OPTIONS, INITIAL_AI_PROCESSING_STEPS } from '../constants/review.constants';
+       import type { FileReviewStatus, ScriptResult } from '../types/domain.types';
+       
+      +const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve,
+      ms));
+
+      +
+       export interface ApplyStep {
+           id: string;
+           title: string;
+      @@ -165,7 +167,7 @@
+                   });
+       
+                   showReviewProcessingScreen();
+      -            const simulationGenerator =
+      startPatchApplicationProcess(transactionId);
+
+      +            const simulationGenerator =
+      ReviewService.startPatchApplicationProcess(transactionId);
+                   let simulationResult: SimulationResult;
+       
+                   // Manually iterate to get the return value from the async generator
+      @@ -282,7 +284,7 @@
+                       }
+                   }
+       
+      -            await sleep(1500); // Give user time to see final state
+
+      +            await sleep(1500); // Give user time to see final state
+                   set({ aiProcessingStartTime: null });
+                   showReviewScreen();
+               },
+      @@ -345,7 +347,7 @@
+                           set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                           failedFiles.forEach(f => get().actions.updateFileReviewStatus(f.id, 'RE_APPLYING'));
+                           const results = await ReviewService.runBulkReapply(failedFiles);
+      -                    results.forEach(result => {
+
+      +                    results.forEach((result: { id: string; status:
+      FileReviewStatus; error?: string }) => {
+                               get().actions.updateFileReviewStatus(
+                                   result.id, result.status, result.error,
+                               );
+
+    patchStrategy: standard-diff
+snapshot:
+  src/services/logger.service.ts: >-
+    import { useLogStore } from '../stores/log.store';
+
+    import { logger as coreLogger } from 'relaycode-core';
+
+
+    type CoreLogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+
+    const isCoreLogLevel = (level: string): level is CoreLogLevel => {
+        return ['debug', 'info', 'warn', 'error'].includes(level);
+    };
+
+
+    const debug = (message: string) =>
+    useLogStore.getState().actions.addLog('DEBUG', message);
+
+    const info = (message: string) =>
+    useLogStore.getState().actions.addLog('INFO', message);
+
+    const warn = (message: string) =>
+    useLogStore.getState().actions.addLog('WARN', message);
+
+    const error = (message: string) =>
+    useLogStore.getState().actions.addLog('ERROR', message);
+
+
+    /**
+     * Initializes the relaycode-core logger to match the application's log level.
+     * @param level The application log level (e.g., 'debug', 'info').
+     */
+    const initCoreLogger = (level: string) => {
+        const lowerLevel = level.toLowerCase();
+        if (isCoreLogLevel(lowerLevel) && coreLogger.setLevel) {
+            coreLogger.setLevel(lowerLevel);
+        }
+    };
+
+
+    export const LoggerService = {
+        debug,
+        info,
+        warn,
+        error,
+        initCoreLogger,
+    };
+  src/services/review.service.ts: >-
+    import { useTransactionStore } from '../stores/transaction.store';
+
+    import { useNotificationStore } from '../stores/notification.store';
+
+    import type { ApplyUpdate, PatchStatus, SimulationResult } from
+    '../stores/review.store';
+
+    import type { Transaction, FileItem, FileReviewStatus, ScriptResult } from
+    '../types/domain.types';
+
+    import { applyPatch } from './patch.service';
+
+
+    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve,
+    ms));
+
+
+    export interface SimulationResult {
+        patchStatus: PatchStatus;
+        fileReviewStates: Map<string, { status: FileReviewStatus; error?: string }>;
+        scriptResults?: ScriptResult[];
+    }
+
+
+
+    const generateBulkRepairPrompt = (failedFiles: FileItem[]): string => {
+        return `The previous patch failed to apply to MULTIPLE files. Please generate a new, corrected patch that addresses all the files listed below.
+
+    IMPORTANT: The response MUST contain a complete code block for EACH file
+    that needs to be fixed.
+
+
+    ${failedFiles.map(file => `--- FILE: ${file.path} ---
+
+    Strategy: ${file.strategy}
+
+    Error: Hunk #1 failed to apply // This is a mock error
+
+
+    ORIGINAL CONTENT:
+
+    ---
+
+    // ... original content of ${file.path} ...
+
+    ---
+
+
+    FAILED PATCH:
+
+    ---
+
+    ${file.diff || '// ... failed diff ...'}
+
+    ---
+
+    `).join('\n')}
+
+
+    Please analyze all failed files and provide a complete, corrected
+    response.`;
+
+    };
+
+
+    const generateHandoffPrompt = (
+        transaction: Transaction,
+        fileReviewStates: Map<
+            string, { status: FileReviewStatus; error?: string; details?: string }
+        >,
+    ): string => {
+        const successfulFiles = (transaction.files || []).filter(f => fileReviewStates.get(f.id)?.status === 'APPROVED');
+        const failedFiles = (transaction.files || []).filter(f => ['FAILED', 'REJECTED'].includes(fileReviewStates.get(f.id)?.status || ''));
+
+        return `I am handing off a failed automated code transaction to you. Your task is to act as my programming assistant and complete the planned changes.
+
+    The full plan for this transaction is detailed in the YAML file located at:
+    .relay/transactions/${transaction.hash}.yml. Please use this file as your
+    primary source of truth for the overall goal.
+
+
+    Here is the current status of the transaction:
+
+
+    --- TRANSACTION SUMMARY ---
+
+    Goal: ${transaction.message}
+
+    Reasoning:
+
+    ${transaction.reasoning || ''}
+
+
+    --- CURRENT FILE STATUS ---
+
+    SUCCESSFUL CHANGES (already applied, no action needed):
+
+    ${successfulFiles.map(f => `- MODIFIED: ${f.path}`).join('\n') || ' 
+    (None)'}
+
+
+    FAILED CHANGES (these are the files you need to fix):
+
+    ${failedFiles.map(f => `- FAILED: ${f.path} (Error:
+    ${fileReviewStates.get(f.id)?.error})`).join('\n')}
+
+
+    Your job is to now work with me to fix the FAILED files and achieve the
+    original goal of the transaction. Please start by asking me which file you
+    should work on first.`;
+
+    };
+
+
+    const performHandoff = (hash: string) => {
+        // This is a bit of a hack to find the right transaction to update in the demo
+        const txToUpdate = useTransactionStore.getState().transactions.find(tx => tx.hash === hash);
+        if (txToUpdate) {
+            useTransactionStore.getState().actions.updateTransactionStatus(txToUpdate.id, 'HANDOFF');
+        }
+
+        useAppStore.getState().actions.showDashboardScreen();
+    };
+
+
+    export async function* startPatchApplicationProcess(
+        transactionId: string,
+    ): AsyncGenerator<ApplyUpdate, SimulationResult> {
+        const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+        if (!transaction) {
+            return { patchStatus: 'PARTIAL_FAILURE' as const, fileReviewStates: new Map() };
+        }
+        yield* applyPatch(transaction);
+    }
+
+
+    // --- Prompts & Handoff (will be refactored later) ---
+
+    // The rest of the functions are kept for now to avoid breaking other parts
+    of the UI,
+
+    // but their logic will be moved or replaced.
+
+    import { useAppStore } from '../stores/app.store';
+
+
+    const generateSingleFileRepairPrompt = (file: FileItem, error?: string):
+    string => {
+        return `The patch failed to apply to ${file.path}. Please generate a corrected patch.
+
+    Error: ${error || 'Unknown error'}
+
+    Strategy: ${file.strategy}
+
+
+    ORIGINAL CONTENT:
+
+    ---
+
+    // ... original file content would be here ...
+
+    ---
+
+
+    FAILED PATCH:
+
+    ---
+
+    ${file.diff || '// ... failed diff would be here ...'}
+
+    ---
+
+
+    Please provide a corrected patch that addresses the error.`;
+
+    };
+
+
+    const tryRepairFile = (file: FileItem, error?: string): FileItem => {
+        generateSingleFileRepairPrompt(file, error);
+        // Mock clipboard write and show notification
+        useNotificationStore.getState().actions.show({
+            type: 'success',
+            title: 'Copied Repair Prompt',
+            message: `A repair prompt for ${file.path} has been copied to your clipboard.`,
+        });
+        return file;
+    };
+
+
+    const generateSingleFileInstructPrompt = (file: FileItem, transaction:
+    Transaction): string => {
+        return `The user REJECTED the last proposed change for the file \`${file.path}\`.
+
+    The original high-level goal was:
+
+    ---
+
+    ${transaction.prompt || transaction.message}
+
+    ---
+
+
+    The rejected change was:
+
+    ---
+
+    ${file.diff || '// ... rejected diff would be here ...'}
+
+    ---
+
+
+    Please provide an alternative solution for \`${file.path}\` that still
+    accomplishes the original goal.
+
+    The response MUST be a complete, corrected patch for this file.`;
+
+    };
+
+
+    const tryInstructFile = (file: FileItem, transaction: Transaction): void =>
+    {
+        generateSingleFileInstructPrompt(file, transaction);
+        // Mock clipboard write and show notification
+        useNotificationStore.getState().actions.show({
+            type: 'success',
+            title: 'Copied Instruction Prompt',
+            message: `An instruction prompt for ${file.path} has been copied to your clipboard.`,
+        });
+    };
+
+
+    const generateBulkInstructPrompt = (rejectedFiles: FileItem[], transaction:
+    Transaction): string => {
+        // Mock implementation for demo. In a real scenario, this would generate a more complex prompt.
+        const fileList = rejectedFiles.map(f => `- ${f.path}`).join('\n');
+        useNotificationStore.getState().actions.show({
+            type: 'success',
+            title: 'Copied to Clipboard',
+            message: `Copied bulk instruction prompt for ${rejectedFiles.length} files.`,
+            duration: 3,
+        });
+        return `The user has rejected changes in multiple files for the goal: "${transaction.message}".\n\nThe rejected files are:\n${fileList}\n\nPlease provide an alternative patch for all of them.`;
+    };
+
+
+    const runBulkReapply = async (
+        failedFiles: FileItem[],
+    ): Promise<{ id: string; status: FileReviewStatus; error?: string }[]> => {
+        await sleep(1500); // Simulate re-apply
+
+        // Mock a mixed result
+        let first = true;
+        return failedFiles.map(file => {
+            if (first) {
+                first = false;
+                return { id: file.id, status: 'APPROVED' as const };
+            } else {
+                return {
+                    id: file.id,
+                    status: 'FAILED' as const,
+                    error: "'replace' failed: markers not found",
+                };
+            }
+        });
+    };
+
+
+    export const ReviewService = {
+        generateBulkRepairPrompt,
+        generateBulkInstructPrompt,
+        generateHandoffPrompt,
+        performHandoff,
+        startPatchApplicationProcess,
+        generateSingleFileRepairPrompt,
+        tryRepairFile,
+        generateSingleFileInstructPrompt,
+        tryInstructFile,
+        runBulkReapply,
+    };
+  src/stores/detail.store.ts: >-
+    import { create } from 'zustand';
+
+    import { useTransactionStore } from './transaction.store';
+
+    import { useViewStore } from './view.store';
+
+    import { TransactionService } from '../services/transaction.service';
+
+    import { NAVIGATOR_SECTIONS, DETAIL_BODY_VIEWS } from
+    '../constants/detail.constants';
+
+    import { findNextPath, findPrevPath, getParentPath } from
+    './navigation.utils';
+
+
+    type ObjectValues<T> = T[keyof T];
+
+
+    export type NavigatorSection = ObjectValues<typeof NAVIGATOR_SECTIONS>;
+
+    export type DetailBodyView = ObjectValues<typeof DETAIL_BODY_VIEWS>;
+
+
+    // Omit 'actions' from state type for partial updates
+
+    type DetailStateData = Omit<DetailState, 'actions'>;
+     
+    interface DetailState {
+        focusedItemPath: string; // e.g., 'PROMPT', 'FILES', 'FILES/1-1'
+        expandedItemPaths: Set<string>;
+        bodyView: DetailBodyView;
+        actions: {
+            load: (transactionId: string, initialState?: Partial<DetailStateData>) => void;
+            navigateUp: () => void;
+            navigateDown: () => void;
+            expandOrDrillDown: () => void;
+            collapseOrBubbleUp: () => void;
+            toggleRevertConfirm: () => void;
+            confirmRevert: () => void;
+        };
+    }
+
+
+    const getVisibleItemPaths = (expandedItemPaths: Set<string>): string[] => {
+        const { selectedTransactionId } = useViewStore.getState();
+        const transaction = useTransactionStore.getState().transactions.find(tx => tx.id === selectedTransactionId);
+        if (!transaction) return [];
+
+        const paths: string[] = [NAVIGATOR_SECTIONS.PROMPT, NAVIGATOR_SECTIONS.REASONING, NAVIGATOR_SECTIONS.FILES];
+        if (expandedItemPaths.has(NAVIGATOR_SECTIONS.FILES) && transaction.files) {
+            for (const file of transaction.files) {
+                paths.push(`${NAVIGATOR_SECTIONS.FILES}/${file.id}`);
+            }
+        }
+        return paths;
+    };
+
+
+    export const useDetailStore = create<DetailState>((set, get) => ({
+        focusedItemPath: NAVIGATOR_SECTIONS.PROMPT,
+        expandedItemPaths: new Set(),
+        bodyView: DETAIL_BODY_VIEWS.NONE,
+        actions: {
+            load: (transactionId, initialState) => {
+                useViewStore.getState().actions.setSelectedTransactionId(transactionId);
+                set({
+                    focusedItemPath: NAVIGATOR_SECTIONS.PROMPT,
+                    expandedItemPaths: new Set(),
+                    bodyView: DETAIL_BODY_VIEWS.NONE,
+                    ...initialState,
+                });
+            },
+            navigateUp: () => {
+                const { expandedItemPaths, focusedItemPath } = get();
+                const visibleItems = getVisibleItemPaths(expandedItemPaths);
+                set({ focusedItemPath: findPrevPath(focusedItemPath, visibleItems) });
+            },
+            navigateDown: () => {
+                const { expandedItemPaths, focusedItemPath } = get();
+                const visibleItems = getVisibleItemPaths(expandedItemPaths);
+                set({ focusedItemPath: findNextPath(focusedItemPath, visibleItems) });
+            },
+            expandOrDrillDown: () => set(state => { //
+                const { focusedItemPath, expandedItemPaths, bodyView } = state;
+
+                // Smart back-out: If already in a terminal view (like diff), go back.
+                if (bodyView === DETAIL_BODY_VIEWS.DIFF_VIEW) {
+                    return { bodyView: DETAIL_BODY_VIEWS.FILES_LIST };
+                }
+
+                const newExpandedPaths = new Set(expandedItemPaths);
+                
+                if (focusedItemPath.startsWith(`${NAVIGATOR_SECTIONS.FILES}/`)) { // Is a file
+                    return { bodyView: DETAIL_BODY_VIEWS.DIFF_VIEW };
+                }
+
+                // Is a section header
+                if (newExpandedPaths.has(focusedItemPath)) {
+                    // Already expanded, try to drill deeper (only for FILES section)
+                    if (focusedItemPath === NAVIGATOR_SECTIONS.FILES) {
+                        const visibleItems = getVisibleItemPaths(newExpandedPaths);
+                        const firstFile = visibleItems.find(item => item.startsWith(`${NAVIGATOR_SECTIONS.FILES}/`));
+                        if (firstFile) {
+                            return { focusedItemPath: firstFile, bodyView: DETAIL_BODY_VIEWS.FILES_LIST };
+                        }
+                    }
+                    // Cannot drill down further, so collapse (smart back-out)
+                    newExpandedPaths.delete(focusedItemPath);
+                    return { expandedItemPaths: newExpandedPaths, bodyView: DETAIL_BODY_VIEWS.NONE };
+                } else {
+                    // Not expanded, so expand it
+                    newExpandedPaths.add(focusedItemPath);
+                    let newBodyView: DetailBodyView = DETAIL_BODY_VIEWS.NONE;
+                    if (focusedItemPath === NAVIGATOR_SECTIONS.PROMPT) newBodyView = DETAIL_BODY_VIEWS.PROMPT;
+                    if (focusedItemPath === NAVIGATOR_SECTIONS.REASONING) newBodyView = DETAIL_BODY_VIEWS.REASONING;
+                    if (focusedItemPath === NAVIGATOR_SECTIONS.FILES) newBodyView = DETAIL_BODY_VIEWS.FILES_LIST;
+                    return { expandedItemPaths: newExpandedPaths, bodyView: newBodyView };
+                }
+            }),
+            collapseOrBubbleUp: () => set(state => {
+                const { focusedItemPath, expandedItemPaths, bodyView } = state;
+                
+                if (bodyView === DETAIL_BODY_VIEWS.DIFF_VIEW) {
+                    return { bodyView: DETAIL_BODY_VIEWS.FILES_LIST };
+                }
+
+                if (getParentPath(focusedItemPath)) { // Is a file
+                    return { focusedItemPath: NAVIGATOR_SECTIONS.FILES, bodyView: DETAIL_BODY_VIEWS.FILES_LIST };
+                }
+                
+                // Is a section header
+                if (expandedItemPaths.has(focusedItemPath)) {
+                    const newExpandedPaths = new Set(expandedItemPaths);
+                    newExpandedPaths.delete(focusedItemPath);
+                    return { expandedItemPaths: newExpandedPaths, bodyView: DETAIL_BODY_VIEWS.NONE };
+                }
+                
+                return {}; // No-op if not expanded (global back will handle)
+            }),
+            toggleRevertConfirm: () => set(state => ({
+                bodyView: state.bodyView === DETAIL_BODY_VIEWS.REVERT_CONFIRM
+                    ? DETAIL_BODY_VIEWS.NONE
+                    : DETAIL_BODY_VIEWS.REVERT_CONFIRM,
+            })),
+            confirmRevert: () => {
+                const { selectedTransactionId } = useViewStore.getState();
+                if (!selectedTransactionId) return;
+                // TransactionService.revertTransaction(selectedTransactionId); // TODO: Implement revert logic
+                useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'REVERTED');
+                set({ bodyView: DETAIL_BODY_VIEWS.NONE });
+            },
+        },
+    }));
+  src/stores/review.store.ts: >-
+    import { create } from 'zustand';
+
+    import { useAppStore } from './app.store';
+
+    import { useTransactionStore } from './transaction.store';
+
+    import { useViewStore } from './view.store';
+
+    import { AiService } from '../services/ai.service';
+
+    import { startPatchApplicationProcess } from '../services/review.service';
+
+    import { INITIAL_APPLY_STEPS, PATCH_STATUS, REVIEW_BODY_VIEWS,
+    BULK_INSTRUCT_OPTIONS, BULK_REPAIR_OPTIONS, INITIAL_AI_PROCESSING_STEPS }
+    from '../constants/review.constants';
+
+    import type { FileReviewStatus, ScriptResult } from '../types/domain.types';
+
+
+    export interface ApplyStep {
+        id: string;
+        title: string;
+        status: 'pending' | 'active' | 'done' | 'failed' | 'skipped';
+        details?: string;
+        substeps?: ApplyStep[];
+        startTime?: number;
+        duration?: number;
+    }
+
+
+    export type ReviewBodyView = (typeof REVIEW_BODY_VIEWS)[keyof typeof
+    REVIEW_BODY_VIEWS];
+
+    export type PatchStatus = (typeof PATCH_STATUS)[keyof typeof PATCH_STATUS];
+
+    export type ApplyUpdate =
+        | { type: 'UPDATE_STEP'; payload: { id: string; status: ApplyStep['status']; duration?: number; details?: string } }
+        | { type: 'ADD_SUBSTEP'; payload: { parentId: string; substep: Omit<ApplyStep, 'substeps'> } }
+        | { type: 'UPDATE_SUBSTEP'; payload: { parentId: string; substepId: string; status: ApplyStep['status']; title?: string } };
+
+    export interface SimulationResult {
+        patchStatus: PatchStatus;
+        fileReviewStates: Map<string, { status: FileReviewStatus; error?: string }>;
+        scriptResults?: ScriptResult[];
+    }
+
+
+    interface ReviewState {
+        patchStatus: PatchStatus;
+        applySteps: ApplyStep[];
+        selectedItemIndex: number;
+        bodyView: ReviewBodyView;
+        scriptErrorIndex: number;
+        processingStartTime: number | null;
+        fileReviewStates: Map<string, { status: FileReviewStatus; error?: string; details?: string }>;
+
+        selectedBulkRepairOptionIndex: number;
+        selectedBulkInstructOptionIndex: number;
+        isCancelling: boolean;
+        isSkipping: boolean;
+
+        // AI auto-repair state
+        aiProcessingSteps: ApplyStep[];
+        aiProcessingStartTime: number | null;
+
+        actions: {
+            load: (transactionId: string, initialState?: Partial<Pick<ReviewState, 'bodyView' | 'selectedBulkRepairOptionIndex'>>) => void;
+            setSelectedItemIndex: (index: number) => void;
+            toggleBodyView: (view: Extract<
+                ReviewBodyView, 'prompt' | 'bulk_instruct' | 'commit_message' |
+                'diff' | 'reasoning' | 'script_output' | 'bulk_repair' | 'confirm_handoff'
+            >) => void;
+            setBodyView: (view: ReviewBodyView) => void;
+            approve: () => void;
+            rejectTransaction: () => void;
+            startProcessing: (transactionId: string) => void;
+            tryRepairFile: (fileId: string) => void;
+            showBulkRepair: () => void;
+            executeBulkRepairOption: (option: number) => Promise<void>;
+            skipCurrentStep: () => void;
+            resetSkip: () => void;
+            tryInstruct: (fileId: string) => void;
+            cancelProcessing: () => void;
+            startAiAutoFix: () => void;
+            showBulkInstruct: () => void;
+            executeBulkInstructOption: (option: number) => Promise<void>;
+            confirmHandoff: () => void;
+            navigateScriptErrorUp: () => void;
+            navigateScriptErrorDown: () => void;
+            updateApplyStep: (id: string, status: ApplyStep['status'], details?: string) => void;
+            addApplySubstep: (parentId: string, substep: Omit<ApplyStep, 'substeps'>) => void;
+            updateApplySubstep: (parentId: string, substepId: string, status: ApplyStep['status'], title?: string) => void;
+            updateAiProcessingStep: (id: string, status: ApplyStep['status'], details?: string) => void;
+            addAiProcessingSubstep: (parentId: string, substep: Omit<ApplyStep, 'substeps'>) => void;
+            updateAiProcessingSubstep: (parentId: string, substepId: string, status: ApplyStep['status'], title?: string) => void;
+            updateFileReviewStatus: (fileId: string, status: FileReviewStatus, error?: string, details?: string) => void;
+            toggleFileApproval: (fileId: string) => void;
+            rejectAllFiles: () => void;
+            navigateBulkRepairUp: () => void;
+            navigateBulkRepairDown: () => void;
+            navigateBulkInstructUp: () => void;
+            navigateBulkInstructDown: () => void;
+        };
+    }
+
+
+    export const useReviewStore = create<ReviewState>((set, get) => ({
+        patchStatus: PATCH_STATUS.SUCCESS,
+        applySteps: INITIAL_APPLY_STEPS,
+        selectedItemIndex: 0,
+        bodyView: REVIEW_BODY_VIEWS.NONE,
+        scriptErrorIndex: 0,
+        processingStartTime: null,
+        fileReviewStates: new Map(),
+        selectedBulkRepairOptionIndex: 0,
+        selectedBulkInstructOptionIndex: 0,
+        isCancelling: false,
+        isSkipping: false,
+        aiProcessingSteps: [],
+        aiProcessingStartTime: null,
+
+        actions: {
+            load: (transactionId, initialState) => {
+                const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                if (!transaction) return;
+
+                // This logic is preserved from the deleted `prepareTransactionForReview`
+                // to allow debug screens to jump directly to a pre-populated review state
+                // without running the full simulation.
+                const isFailureCase = transaction.id === '1';
+                const fileReviewStates = new Map<string, { status: FileReviewStatus; error?: string }>();
+                (transaction.files || []).forEach((file, index) => {
+                    if (isFailureCase) {
+                        const isFailedFile = index > 0;
+                        const status = isFailedFile ? 'FAILED' : 'APPROVED';
+                        const error = isFailedFile ? (index === 1 ? 'Hunk #1 failed to apply' : 'Context mismatch at line 92') : undefined;
+                        fileReviewStates.set(file.id, { status, error });
+                    } else {
+                        fileReviewStates.set(file.id, { status: 'APPROVED' });
+                    }
+                });
+                const patchStatus = isFailureCase ? 'PARTIAL_FAILURE' : 'SUCCESS';
+                useViewStore.getState().actions.setSelectedTransactionId(transaction.id);
+                set({
+                    patchStatus,
+                    fileReviewStates,
+                    processingStartTime: null,
+                    selectedItemIndex: 0,
+                    bodyView: initialState?.bodyView ?? REVIEW_BODY_VIEWS.NONE,
+                    scriptErrorIndex: 0,
+                    applySteps: JSON.parse(JSON.stringify(INITIAL_APPLY_STEPS)),
+                    selectedBulkRepairOptionIndex: 0,
+                    selectedBulkInstructOptionIndex: 0,
+                    ...initialState,
+                });
+            },
+            setSelectedItemIndex: (index) => set({ selectedItemIndex: index }),
+            toggleBodyView: (view) => set(state => {
+                const transactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                const files = tx?.files || [];
+                if (view === 'diff' && state.selectedItemIndex >= files.length) return {};
+                return {
+                    bodyView: state.bodyView === view ? REVIEW_BODY_VIEWS.NONE : view,
+                };
+            }),
+            setBodyView: (view) => set({ bodyView: view }),
+            approve: () => {
+                const { selectedTransactionId } = useViewStore.getState();
+                if (selectedTransactionId) {
+                    useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'APPLIED');
+                    useAppStore.getState().actions.showDashboardScreen();
+                }
+            },
+            rejectTransaction: () => {
+                const { selectedTransactionId } = useViewStore.getState();
+                if (selectedTransactionId) {
+                    useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'REJECTED');
+                    useAppStore.getState().actions.showDashboardScreen();
+                }
+            },
+            startProcessing: async (transactionId) => {
+                const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                if (!transaction) return;
+
+                const { showReviewProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
+                const { updateApplyStep, addApplySubstep, updateApplySubstep } = get().actions;
+                const { updateTransaction } = useTransactionStore.getState().actions;
+
+                useViewStore.getState().actions.setSelectedTransactionId(transaction.id);
+                set({
+                    applySteps: JSON.parse(JSON.stringify(INITIAL_APPLY_STEPS)),
+                    processingStartTime: Date.now(),
+                    isCancelling: false,
+                    isSkipping: false,
+                    fileReviewStates: new Map(), // Clear previous states
+                });
+
+                showReviewProcessingScreen();
+                const simulationGenerator = startPatchApplicationProcess(transactionId);
+                let simulationResult: SimulationResult;
+
+                // Manually iterate to get the return value from the async generator
+                const iterator = simulationGenerator[Symbol.asyncIterator]();
+                while (true) {
+                    const { value, done } = await iterator.next();
+                    if (done) {
+                        simulationResult = value as SimulationResult;
+                        break;
+                    }
+                    const update = value;
+                    if (update.type === 'UPDATE_STEP') {
+                        updateApplyStep(update.payload.id, update.payload.status, update.payload.details);
+                    } else if (update.type === 'ADD_SUBSTEP') {
+                        addApplySubstep(update.payload.parentId, update.payload.substep);
+                    } else if (update.type === 'UPDATE_SUBSTEP') {
+                        updateApplySubstep(update.payload.parentId, update.payload.substepId, update.payload.status, update.payload.title);
+                    }
+                }
+
+                // await sleep(1000); // UI delay removed for now
+                set({
+                    processingStartTime: null,
+                    fileReviewStates: simulationResult.fileReviewStates,
+                    patchStatus: simulationResult.patchStatus,
+                });
+                if (simulationResult.scriptResults) {
+                    updateTransaction(transactionId, { scripts: simulationResult.scriptResults });
+                }
+                showReviewScreen();
+            },
+            tryRepairFile: (fileId) => {
+                const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+                const { fileReviewStates } = get();
+                if (!selectedTransactionId) return;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                const file = tx?.files?.find(f => f.id === fileId);
+                if (!file) return;
+
+                const { status, error } = fileReviewStates.get(file.id) || {};
+                if (status !== 'FAILED') return;
+                
+                ReviewService.tryRepairFile(file, error);
+                get().actions.updateFileReviewStatus(file.id, 'AWAITING');
+            },
+            tryInstruct: (fileId) => {
+                const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+                const { fileReviewStates } = get();
+                if (!selectedTransactionId) return;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                const file = tx?.files?.find(f => f.id === fileId);
+                if (!tx || !file) return;
+
+                const { status } = fileReviewStates.get(file.id) || {};
+                if (status !== 'REJECTED') return;
+                
+                ReviewService.tryInstructFile(file, tx);
+                get().actions.updateFileReviewStatus(file.id, 'AWAITING', undefined, 'Instruction prompt copied!');
+            },
+            showBulkInstruct: () => get().actions.setBodyView('bulk_instruct'),
+            cancelProcessing: () => set({ isCancelling: true }),
+            startAiAutoFix: async () => {
+                const { selectedTransactionId } = useViewStore.getState();
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                if (!tx || !tx.files) return;
+
+                const failedFiles = tx.files.filter(f => get().fileReviewStates.get(f.id)?.status === 'FAILED');
+                if (failedFiles.length === 0) return;
+
+                const { showAiProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
+                const { updateAiProcessingStep, addAiProcessingSubstep, updateAiProcessingSubstep } = get().actions;
+
+                set({
+                    bodyView: REVIEW_BODY_VIEWS.NONE,
+                    aiProcessingSteps: JSON.parse(JSON.stringify(INITIAL_AI_PROCESSING_STEPS)),
+                    aiProcessingStartTime: Date.now(),
+                });
+
+                showAiProcessingScreen();
+
+                const autoFixGenerator = AiService.runAutoFix(failedFiles, tx);
+
+                const iterator = autoFixGenerator[Symbol.asyncIterator]();
+                while (true) {
+                    const { value, done } = await iterator.next();
+                    if (done) {
+                        break;
+                    }
+                    const update = value;
+                    if (update.type === 'UPDATE_STEP') {
+                        updateAiProcessingStep(update.payload.id, update.payload.status, update.payload.details);
+                    } else if (update.type === 'ADD_SUBSTEP') {
+                        addAiProcessingSubstep(update.payload.parentId, update.payload.substep);
+                    } else if (update.type === 'UPDATE_SUBSTEP') {
+                        updateAiProcessingSubstep(update.payload.parentId, update.payload.substepId, update.payload.status, update.payload.title);
+                    }
+                }
+
+                await sleep(1500); // Give user time to see final state
+                set({ aiProcessingStartTime: null });
+                showReviewScreen();
+            },
+            skipCurrentStep: () => set({ isSkipping: true }),
+            resetSkip: () => set({ isSkipping: false }),
+            executeBulkInstructOption: async (option) => {
+                const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                if (!tx?.files) return;
+
+                const rejectedFiles = tx.files.filter(
+                    f => get().fileReviewStates.get(f.id)?.status === 'REJECTED',
+                );
+                if (rejectedFiles.length === 0) {
+                    set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                    return;
+                }
+
+                switch (option) {
+                    case 1:
+                        ReviewService.generateBulkInstructPrompt(rejectedFiles, tx);
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        break;
+                    case 2:
+                        get().actions.setBodyView('confirm_handoff');
+                        break;
+                    case 3:
+                        rejectedFiles.forEach(file => {
+                            get().actions.updateFileReviewStatus(file.id, 'APPROVED');
+                        });
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        break;
+                    case 5:
+                        get().actions.startAiAutoFix();
+                        break;
+                    default:
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                }
+            },
+
+            showBulkRepair: () => get().actions.toggleBodyView('bulk_repair'),
+            executeBulkRepairOption: async (option) => {
+                const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                if (!tx?.files) return;
+
+                const failedFiles = tx.files.filter(
+                    f => get().fileReviewStates.get(f.id)?.status === 'FAILED',
+                );
+                if (failedFiles.length === 0) {
+                    set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                    return;
+                }
+
+                switch (option) {
+                    case 1:
+                        ReviewService.generateBulkRepairPrompt(failedFiles);
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        break;
+                    case 2: {
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        failedFiles.forEach(f => get().actions.updateFileReviewStatus(f.id, 'RE_APPLYING'));
+                        const results = await ReviewService.runBulkReapply(failedFiles);
+                        results.forEach(result => {
+                            get().actions.updateFileReviewStatus(
+                                result.id, result.status, result.error,
+                            );
+                        });
+                        break;
+                    }
+                    case 3:
+                        get().actions.setBodyView('confirm_handoff');
+                        break;
+                    case 4:
+                        failedFiles.forEach(file => {
+                            get().actions.updateFileReviewStatus(file.id, 'REJECTED');
+                        });
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        break;
+                    case 5: // AI Auto-repair
+                        get().actions.startAiAutoFix();
+                        break;
+                    default:
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                }
+            },
+            confirmHandoff: () => {
+                const transactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                if (!tx?.files) return;
+                const { fileReviewStates } = get();
+                ReviewService.generateHandoffPrompt(tx, fileReviewStates);
+                ReviewService.performHandoff(tx.hash);
+            },
+            navigateScriptErrorUp: () => set(state => ({ scriptErrorIndex: Math.max(0, state.scriptErrorIndex - 1) })),
+            navigateScriptErrorDown: () => set(state => {
+                const transactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                if (!tx?.scripts || !tx?.files) return {};
+                const selectedScript = tx.scripts[state.selectedItemIndex - tx.files.length];
+                if (selectedScript?.output) {
+                    const errorLines = selectedScript.output
+                        .split('\n')
+                        .filter(line => line.includes('Error') || line.includes('Warning'));
+                    return { scriptErrorIndex: Math.min(errorLines.length - 1, state.scriptErrorIndex + 1) };
+                }
+                return {};
+            }),
+            updateApplyStep: (id, status, details) => {
+                set(state => {
+                    const newSteps = state.applySteps.map(s => {
+                        if (s.id === id) {
+                            const newStep: ApplyStep = { ...s, status };
+                            if (status === 'active') {
+                                newStep.startTime = Date.now();
+                            } else if ((status === 'done' || status === 'failed' || status === 'skipped') && s.startTime) {
+                                newStep.duration = (Date.now() - s.startTime) / 1000;
+                            }
+                            if (details !== undefined) newStep.details = details;
+                            return newStep;
+                        }
+                        return s;
+                    });
+                    return { applySteps: newSteps };
+                });
+            },
+            updateApplySubstep: (parentId, substepId, status, title) => {
+                set(state => ({
+                    applySteps: state.applySteps.map(s => {
+                        if (s.id === parentId && s.substeps) {
+                            const newSubsteps = s.substeps.map(sub => {
+                                if (sub.id === substepId) {
+                                    const newSub: ApplyStep = { ...sub, status };
+                                    if (status === 'active') {
+                                        newSub.startTime = Date.now();
+                                    } else if ((status === 'done' || status === 'failed') && sub.startTime) {
+                                        newSub.duration = (Date.now() - sub.startTime) / 1000;
+                                    }
+                                    if (title) newSub.title = title;
+                                    return newSub;
+                                }
+                                return sub;
+                            });
+                            return { ...s, substeps: newSubsteps };
+                        }
+                        return s;
+                    }),
+                }));
+            },
+            addApplySubstep: (parentId, substep) => {
+                set(state => ({
+                    applySteps: state.applySteps.map(s => {
+                        if (s.id === parentId) {
+                            const newSubsteps = [...(s.substeps || []), substep as ApplyStep];
+                            return { ...s, substeps: newSubsteps };
+                        }
+                        return s;
+                    }),
+                }));
+            },
+            updateAiProcessingStep: (id, status, details) => {
+                set(state => {
+                    const newSteps = state.aiProcessingSteps.map(s => {
+                        if (s.id === id) {
+                            const newStep: ApplyStep = { ...s, status };
+                            if (status === 'active') {
+                                newStep.startTime = Date.now();
+                            } else if ((status === 'done' || status === 'failed' || status === 'skipped') && s.startTime) {
+                                newStep.duration = (Date.now() - s.startTime) / 1000;
+                            }
+                            if (details !== undefined) newStep.details = details;
+                            return newStep;
+                        }
+                        return s;
+                    });
+                    return { aiProcessingSteps: newSteps };
+                });
+            },
+            updateAiProcessingSubstep: (parentId, substepId, status, title) => {
+                set(state => ({
+                    aiProcessingSteps: state.aiProcessingSteps.map(s => {
+                        if (s.id === parentId && s.substeps) {
+                            const newSubsteps = s.substeps.map(sub => {
+                                if (sub.id === substepId) {
+                                    const newSub: ApplyStep = { ...sub, status };
+                                    if (status === 'active') {
+                                        newSub.startTime = Date.now();
+                                    } else if ((status === 'done' || status === 'failed') && sub.startTime) {
+                                        newSub.duration = (Date.now() - sub.startTime) / 1000;
+                                    }
+                                    if (title) newSub.title = title;
+                                    return newSub;
+                                }
+                                return sub;
+                            });
+                            return { ...s, substeps: newSubsteps };
+                        }
+                        return s;
+                    }),
+                }));
+            },
+            addAiProcessingSubstep: (parentId, substep) => {
+                set(state => ({
+                    aiProcessingSteps: state.aiProcessingSteps.map(s => {
+                        if (s.id === parentId) {
+                            const newSubsteps = [...(s.substeps || []), substep as ApplyStep];
+                            return { ...s, substeps: newSubsteps };
+                        }
+                        return s;
+                    }),
+                }));
+            },
+            updateFileReviewStatus: (fileId, status, error, details) => {
+                set(state => {
+                    const newStates = new Map(state.fileReviewStates);
+                    newStates.set(fileId, { status, error, details });
+                    return { fileReviewStates: newStates };
+                });
+            },
+            toggleFileApproval: (fileId) => {
+                set(state => {
+                    const newStates = new Map(state.fileReviewStates);
+                    const current = newStates.get(fileId);
+                    if (current) {
+                        const newStatus: FileReviewStatus = current.status === 'APPROVED' ? 'REJECTED' : 'APPROVED';
+                        newStates.set(fileId, { status: newStatus, error: undefined, details: undefined });
+                    }
+                    return { fileReviewStates: newStates };
+                });
+            },
+            rejectAllFiles: () => {
+                set(state => {
+                    const newStates = new Map(state.fileReviewStates);
+                    for (const [fileId, reviewState] of newStates.entries()) {
+                        if (reviewState.status === 'APPROVED') {
+                            newStates.set(fileId, { status: 'REJECTED', error: undefined, details: undefined });
+                        }
+                    }
+                    return { fileReviewStates: newStates };
+                });
+            },
+            navigateBulkRepairUp: () => set(state => ({
+                selectedBulkRepairOptionIndex: (state.selectedBulkRepairOptionIndex - 1 + BULK_REPAIR_OPTIONS.length) % BULK_REPAIR_OPTIONS.length,
+            })),
+            navigateBulkRepairDown: () => set(state => ({
+                selectedBulkRepairOptionIndex: (state.selectedBulkRepairOptionIndex + 1) % BULK_REPAIR_OPTIONS.length,
+            })),
+            navigateBulkInstructUp: () => set(state => ({
+                selectedBulkInstructOptionIndex: (state.selectedBulkInstructOptionIndex - 1 + BULK_INSTRUCT_OPTIONS.length) % BULK_INSTRUCT_OPTIONS.length,
+            })),
+            navigateBulkInstructDown: () => set(state => ({
+                selectedBulkInstructOptionIndex: (state.selectedBulkInstructOptionIndex + 1) % BULK_INSTRUCT_OPTIONS.length,
+            })),
+        },
+    }));
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 11

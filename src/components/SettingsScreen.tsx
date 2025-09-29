@@ -2,7 +2,7 @@ import { Box, Text } from 'ink';
 import TextInput from 'ink-text-input';
 import ScreenLayout from './layout/ScreenLayout';
 import { useSettingsScreen } from '../hooks/useSettingsScreen';
-import { AI_PROVIDERS, SETTINGS_FOOTER_ACTIONS } from '../constants/settings.constants';
+import { SETTINGS_FOOTER_ACTIONS } from '../constants/settings.constants';
 import ActionFooter from './ActionFooter';
 
 const SettingsScreen = () => {

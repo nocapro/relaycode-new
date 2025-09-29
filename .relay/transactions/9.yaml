@@ -1,0 +1,845 @@
+uuid: e7938a6a-a532-4113-9f89-80ac9ed13856
+projectId: relaycode-new
+createdAt: '2025-09-29T20:29:30.434Z'
+gitCommitMsg: >-
+  feat(backend): implement persistence layer with konro
+
+  Replaces the mock transaction service with a production-ready persistence
+  layer using `konro`.
+
+  - Creates `PersistenceService` to manage reading and writing transaction state
+  to YAML files on disk, adapting logic from `relaycode.old`. - Creates
+  `TransactionService` to load persisted state and transform it into the rich
+  `Transaction` objects required by the TUI. - Integrates persistence calls into
+  `PatchService` to make the patch application process transactional (pending ->
+  committed/undone). - Updates the application startup sequence to
+  asynchronously load real transaction history from disk.
+promptSummary: >-
+  The user requested the execution of Part 4 of the refactoring plan, which
+  involves integrating a real persistence layer using the `konro` library to
+  replace the mock transaction data.
+reasoning:
+  - >-
+    Executing Part 4 of the plan to integrate real data persistence using
+    `konro`, replacing the mock transaction layer.
+  - '### Step 1: Create Persistence Service'
+  - >-
+    First, I'll create a new service, `src/services/persistence.service.ts`, to
+    encapsulate all database interactions. This service adapts the proven
+    database and state management logic from `relaycode.old`, using `konro` to
+    manage transaction records as YAML files on disk.
+  - '### Step 2: Integrate Persistence into the Patch Orchestrator'
+  - >-
+    Next, I'll modify `src/services/patch.service.ts` to call the new
+    `PersistenceService`. This makes the patch process transactional: it writes
+    a `pending` record at the start, `commit`s on success, and marks the
+    transaction as `undone` on failure/rollback.
+  - '### Step 3: Load Real Transaction History'
+  - >-
+    Finally, I'll replace the mock data layer with a real one by creating
+    `src/services/transaction.service.ts`. This service will read `StateFile`
+    objects from persistence and transform them into the rich `Transaction`
+    objects the UI requires. This involves re-calculating line changes and
+    formatting data correctly.
+  - >-
+    I'll then update the `transaction.store.ts` and `index.tsx` to handle the
+    new asynchronous data loading.
+operations:
+  - type: write
+    path: src/services/persistence.service.ts
+    content: >-
+      import { konro } from 'konro';
+
+      import type { FileOperation, FileSnapshot, StateFile } from
+      'relaycode-core';
+
+      import { normalizeGitCommitMsg } from 'relaycode-core';
+
+      import path from 'path';
+
+      import { promises as fs } from 'fs';
+
+      import type { OnDemandDbContext } from 'konro';
+
+      import { LoggerService } from './logger.service';
+
+
+      // --- Konro DB Setup (adapted from relaycode.old/src/core/db.ts) ---
+
+
+      const getStateDirectory = (cwd: string = process.cwd()): string => {
+        return path.join(cwd, '.relay');
+      };
+
+
+      export const relaySchema = konro.createSchema({
+        tables: {
+          transactions: {
+            id: konro.id(),
+            uuid: konro.string({ unique: true }),
+            projectId: konro.string(),
+            createdAt: konro.string(), // store as ISO string
+            linesAdded: konro.number({ optional: true }),
+            linesRemoved: konro.number({ optional: true }),
+            linesDifference: konro.number({ optional: true }),
+            gitCommitMsg: konro.string({ optional: true }),
+            gitCommittedAt: konro.string({ optional: true }),
+            promptSummary: konro.string({ optional: true }),
+            reasoning: konro.object<string[]>(),
+            operations: konro.object<FileOperation[]>(),
+            snapshot: konro.object<FileSnapshot>(),
+            approved: konro.boolean(),
+            status: konro.string(), // 'pending', 'committed', 'undone'
+          },
+        },
+        relations: () => ({}),
+      });
+
+
+      export type RelaySchema = typeof relaySchema;
+
+      type TransactionRecord = RelaySchema['base']['transactions'];
+
+
+      function toStateFile(record: TransactionRecord): StateFile {
+        return record as unknown as StateFile;
+      }
+
+
+      function fromStateFile(stateFile: StateFile): Omit<TransactionRecord, 'id'
+      | 'status'> {
+        if (!stateFile.uuid) {
+          throw new Error('StateFile must have a valid UUID');
+        }
+
+        return {
+          ...stateFile,
+          uuid: stateFile.uuid,
+          linesAdded: stateFile.linesAdded ?? null,
+          linesRemoved: stateFile.linesRemoved ?? null,
+          linesDifference: stateFile.linesDifference ?? null,
+          gitCommitMsg: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? null,
+          gitCommittedAt: (stateFile as any).gitCommittedAt ?? null,
+          promptSummary: stateFile.promptSummary ?? null,
+        };
+      }
+
+
+      const dbInstances = new Map<string, OnDemandDbContext<RelaySchema>>();
+
+
+      function getDb(cwd: string = process.cwd()):
+      OnDemandDbContext<RelaySchema> {
+        const resolvedCwd = path.resolve(cwd);
+        const existingInstance = dbInstances.get(resolvedCwd);
+        if (existingInstance) {
+          return existingInstance;
+        }
+
+        const dbDir = getStateDirectory(resolvedCwd);
+
+        const adapter = konro.createFileAdapter({
+          format: 'yaml',
+          perRecord: { dir: path.join(dbDir, 'transactions') },
+          mode: 'on-demand',
+        });
+
+        const db = konro.createDatabase({ schema: relaySchema, adapter });
+        const newInstance = db as OnDemandDbContext<RelaySchema>;
+        dbInstances.set(resolvedCwd, newInstance);
+        return newInstance;
+      }
+
+
+      // --- State Management (adapted from relaycode.old/src/core/state.ts) ---
+
+
+      const sortByDateDesc = (a: { createdAt: string | Date }, b: { createdAt:
+      string | Date }) => {
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      };
+
+
+      const writePendingState = async (state: StateFile, cwd: string =
+      process.cwd()): Promise<void> => {
+        if (!state.uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(state.uuid)) {
+          LoggerService.error(`Fatal: Invalid UUID provided for writePendingState: ${state.uuid}`);
+          throw new Error(`Invalid UUID: ${state.uuid}`);
+        }
+
+        const db = getDb(cwd);
+        await db.delete('transactions').where((r) => r.uuid === state.uuid && r.status === 'pending');
+
+        const data = { ...fromStateFile(state), status: 'pending' };
+        await db.insert('transactions', data as any);
+      };
+
+
+      const commitState = async (uuid: string, cwd: string = process.cwd()):
+      Promise<void> => {
+        const db = getDb(cwd);
+        const updated = await db.update('transactions').set({ status: 'committed' }).where({ uuid, status: 'pending' });
+
+        if (updated.length === 0) {
+          LoggerService.warn(`Could not find pending transaction with uuid ${uuid} to commit.`);
+        }
+      };
+
+
+      const deletePendingState = async (uuid: string, cwd: string =
+      process.cwd()): Promise<void> => {
+        if (!uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(uuid)) {
+          LoggerService.error(`Fatal: Invalid UUID provided for deletePendingState: ${uuid}`);
+          return;
+        }
+
+        const db = getDb(cwd);
+        // On rollback, we mark as 'undone' instead of deleting.
+        const updated = await db.update('transactions').set({ status: 'undone' }).where({ uuid, status: 'pending' });
+        if (updated.length === 0) {
+          LoggerService.debug(`Could not find pending transaction with uuid ${uuid} to mark as undone.`);
+        }
+      };
+
+
+      const readAllStateFiles = async (cwd: string = process.cwd()):
+      Promise<StateFile[]> => {
+          const stateDir = getStateDirectory(cwd);
+          try {
+              await fs.access(stateDir);
+          } catch {
+              return []; // State directory does not exist
+          }
+
+          const db = getDb(cwd);
+          const records = await db.query().from('transactions').where(r => r.status !== 'pending').all();
+
+          if (!records) return [];
+
+          const validResults = records.map(toStateFile);
+          validResults.sort(sortByDateDesc);
+
+          return validResults;
+      };
+
+
+      export const PersistenceService = {
+          writePendingState,
+          commitState,
+          deletePendingState,
+          readAllStateFiles,
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/services/patch.service.ts
+    content: >+
+      --- src/services/patch.service.ts
+
+      +++ src/services/patch.service.ts
+
+      @@ -1,17 +1,18 @@
+       import type { Transaction, ScriptResult } from '../types/domain.types';
+       import type { ApplyUpdate, SimulationResult } from '../stores/review.store';
+       import { FileSystemService } from './fs.service';
+      -import { applyOperations as applyOperationsCore, calculateLineChanges as
+      calculateLineChangesCore, type FileSnapshot } from 'relaycode-core';
+
+      +import { applyOperations as applyOperationsCore, calculateLineChanges as
+      calculateLineChangesCore, type FileSnapshot, type StateFile } from
+      'relaycode-core';
+       import { useReviewStore } from '../stores/review.store';
+       import { ShellService } from './shell.service';
+       import { getErrorMessage } from '../utils/errors';
+       import { LoggerService } from './logger.service';
+      +import { PersistenceService } from './persistence.service';
+       
+       export async function* applyPatch(
+           transaction: Transaction,
+       ): AsyncGenerator<ApplyUpdate, SimulationResult> {
+      -    const { operations = [] } = transaction;
+
+      +    const { operations = [], hash: uuid, message, prompt, reasoning } =
+      transaction;
+           const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
+               if (op.type === 'rename') {
+                   acc.push(op.from, op.to);
+      @@ -23,10 +24,24 @@
+       
+           let snapshot: FileSnapshot = {};
+           const scriptResults: ScriptResult[] = [];
+      -
+
+      +    
+           try {
+               // 1. Take Snapshot
+               yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'active' } };
+               snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
+      +        
+
+      +        const stateFile: StateFile = {
+
+      +            uuid,
+
+      +            projectId: 'relaycode-tui-project', // TODO: Get from config
+
+      +            createdAt: new Date().toISOString(),
+
+      +            approved: false,
+
+      +            gitCommitMsg: message,
+
+      +            promptSummary: prompt,
+
+      +            reasoning: reasoning?.split('\n') ?? [],
+
+      +            operations,
+
+      +            snapshot,
+
+      +        };
+
+      +        await PersistenceService.writePendingState(stateFile);
+
+      +
+               yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'done' } };
+               if (useReviewStore.getState().isCancelling) {
+                   return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates: new Map() };
+      @@ -112,12 +127,15 @@
+                   fileReviewStates.set(file.id, { status: 'APPROVED' });
+               });
+       
+      +        await PersistenceService.commitState(uuid);
+
+      +
+               return { patchStatus: 'SUCCESS', fileReviewStates, scriptResults };
+       
+           } catch (error) {
+               const errorMessage = getErrorMessage(error);
+               LoggerService.error(`Patch application failed: ${errorMessage}`);
+               
+      +        await PersistenceService.deletePendingState(transaction.hash);
+               // Rollback filesystem changes
+               if (Object.keys(snapshot).length > 0) {
+                   await FileSystemService.restoreSnapshot(snapshot);
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/transaction.service.ts
+    content: >-
+      import { PersistenceService } from './persistence.service';
+
+      import type { Transaction, FileItem, FileChangeType, TransactionStatus }
+      from '../types/domain.types';
+
+      import {
+          type StateFile,
+          type FileOperation,
+          normalizeGitCommitMsg,
+          applyOperations as applyOperationsCore,
+          calculateLineChanges as calculateLineChangesCore,
+      } from 'relaycode-core';
+
+      import { createHash } from 'crypto';
+
+
+      function getFileChangeType(
+          op: FileOperation,
+          oldContent: string | null,
+      ): FileChangeType {
+          if (op.type === 'rename') return 'REN';
+          if (op.type === 'delete') return 'DEL';
+          if (oldContent === null) return 'ADD';
+          return 'MOD';
+      }
+
+
+      function mapKonroStatusToTuiStatus(konroStatus: string): TransactionStatus
+      {
+          switch (konroStatus) {
+              case 'committed': return 'APPLIED';
+              case 'undone': return 'REJECTED';
+              default: return 'FAILED'; // Should not happen for loaded tx
+          }
+      }
+
+
+      async function stateFileToTransaction(stateFile: StateFile):
+      Promise<Transaction> {
+          const operations = stateFile.operations || [];
+          const snapshot = stateFile.snapshot || {};
+          const fileItems: FileItem[] = [];
+
+          const originalFiles = new Map<string, string | null>();
+          operations.forEach(op => {
+              if (op.type === 'rename') {
+                  originalFiles.set(op.from, snapshot[op.from] ?? null);
+                  originalFiles.set(op.to, snapshot[op.to] ?? null);
+              } else {
+                  originalFiles.set(op.path, snapshot[op.path] ?? null);
+              }
+          });
+
+          const applyResult = await applyOperationsCore(operations, originalFiles);
+          
+          let totalLinesAdded = 0;
+          let totalLinesRemoved = 0;
+
+          if (applyResult.success) {
+              const { newFileStates } = applyResult;
+              for (const op of operations) {
+                  const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
+                  const path = op.type === 'rename' ? op.to : op.path;
+                  const oldContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
+                  
+                  totalLinesAdded += stats.added;
+                  totalLinesRemoved += stats.removed;
+
+                  let diffContent: string;
+                  if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
+                      diffContent = op.content;
+                  } else {
+                      diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${op.patchStrategy ?? 'replace'}')`;
+                  }
+                  
+                  const fileItem: FileItem = {
+                      id: createHash('sha1').update(path).digest('hex'),
+                      path,
+                      diff: diffContent,
+                      linesAdded: stats.added,
+                      linesRemoved: stats.removed,
+                      type: getFileChangeType(op, oldContent),
+                      strategy: op.type === 'write' ? op.patchStrategy : undefined,
+                  };
+                  fileItems.push(fileItem);
+              }
+          }
+
+          return {
+              id: stateFile.uuid,
+              timestamp: new Date(stateFile.createdAt).getTime(),
+              status: mapKonroStatusToTuiStatus((stateFile as any).status),
+              hash: stateFile.uuid.substring(0, 8),
+              message: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? 'No commit message',
+              prompt: stateFile.promptSummary,
+              reasoning: Array.isArray(stateFile.reasoning) ? stateFile.reasoning.join('\n') : stateFile.reasoning,
+              files: fileItems,
+              stats: {
+                  files: fileItems.length,
+                  linesAdded: totalLinesAdded,
+                  linesRemoved: totalLinesRemoved,
+              },
+              operations: stateFile.operations,
+          };
+      }
+
+
+
+      const getAllTransactions = async (): Promise<Transaction[]> => {
+          const stateFiles = await PersistenceService.readAllStateFiles();
+          const transactions = await Promise.all(stateFiles.map(stateFileToTransaction));
+          return transactions;
+      };
+
+
+      export const TransactionService = {
+          getAllTransactions,
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/stores/transaction.store.ts
+    content: |
+      <<<<<<< SEARCH
+          actions: {
+              loadTransactions: () => void;
+              updateTransactionStatus: (id: string, status: TransactionStatus) => void;
+      =======
+          actions: {
+              loadTransactions: () => Promise<void>;
+              updateTransactionStatus: (id: string, status: TransactionStatus) => void;
+      >>>>>>> REPLACE
+      <<<<<<< SEARCH
+          actions: {
+              loadTransactions: () => {
+                  const transactions = TransactionService.getAllTransactions();
+                  set({ transactions });
+              },
+              updateTransactionStatus: (id, status) => {
+      =======
+          actions: {
+              loadTransactions: async () => {
+                  const transactions = await TransactionService.getAllTransactions();
+                  set({ transactions });
+              },
+              updateTransactionStatus: (id, status) => {
+      >>>>>>> REPLACE
+    patchStrategy: search-replace
+  - type: write
+    path: index.tsx
+    content: |
+      <<<<<<< SEARCH
+      const main = () => {
+          // Initialize stores
+          useTransactionStore.getState().actions.loadTransactions();
+          const args = process.argv.slice(2);
+      =======
+      const main = async () => {
+          // Initialize stores
+          await useTransactionStore.getState().actions.loadTransactions();
+          const args = process.argv.slice(2);
+      >>>>>>> REPLACE
+      <<<<<<< SEARCH
+      main();
+      =======
+      main().catch((err) => {
+          // eslint-disable-next-line no-console
+          console.error('Unhandled error during application startup:', err);
+          process.exit(1);
+      });
+      >>>>>>> REPLACE
+    patchStrategy: search-replace
+snapshot:
+  src/services/persistence.service.ts: null
+  src/services/patch.service.ts: >-
+    import type { Transaction, ScriptResult } from '../types/domain.types';
+
+    import type { ApplyUpdate, SimulationResult } from '../stores/review.store';
+
+    import { FileSystemService } from './fs.service';
+
+    import { applyOperations as applyOperationsCore, calculateLineChanges as
+    calculateLineChangesCore, type FileSnapshot } from 'relaycode-core';
+
+    import { useReviewStore } from '../stores/review.store';
+
+    import { ShellService } from './shell.service';
+
+    import { getErrorMessage } from '../utils/errors';
+
+    import { LoggerService } from './logger.service';
+
+
+    export async function* applyPatch(
+        transaction: Transaction,
+    ): AsyncGenerator<ApplyUpdate, SimulationResult> {
+        const { operations = [] } = transaction;
+        const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
+            if (op.type === 'rename') {
+                acc.push(op.from, op.to);
+            } else {
+                acc.push(op.path);
+            }
+            return acc.filter((v, i, a) => a.indexOf(v) === i); // unique paths
+        }, []);
+
+        let snapshot: FileSnapshot = {};
+        const scriptResults: ScriptResult[] = [];
+
+        try {
+            // 1. Take Snapshot
+            yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'active' } };
+            snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
+            yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'done' } };
+            if (useReviewStore.getState().isCancelling) {
+                return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates: new Map() };
+            }
+
+            // 2. Apply in-memory
+            yield { type: 'UPDATE_STEP', payload: { id: 'memory', status: 'active' } };
+            const originalFiles = new Map<string, string | null>();
+            affectedFilePaths.forEach(p => originalFiles.set(p, snapshot[p] ?? null));
+
+            const result = await applyOperationsCore(operations, originalFiles);
+
+            if (!result.success) {
+                throw new Error(`In-memory patch failed: ${result.error}`);
+            }
+            const { newFileStates } = result;
+
+            // Add substeps for UI
+            for (const op of operations) {
+                const opPath = op.type === 'rename' ? op.to : op.path;
+                yield { type: 'ADD_SUBSTEP', payload: { parentId: 'memory', substep: { id: opPath, title: `Applying to ${opPath}`, status: 'pending' } } };
+            }
+
+            // Mark substeps as done and calculate line changes
+            for (const op of operations) {
+                const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
+                const opPath = op.type === 'rename' ? op.to : op.path;
+                let title = '';
+                switch (op.type) {
+                    case 'write': title = `write: ${op.path} (+${stats.added}/-${stats.removed})`; break;
+                    case 'delete': title = `delete: ${op.path}`; break;
+                    case 'rename': title = `rename: ${op.from} -> ${op.to}`; break;
+                }
+                yield { type: 'UPDATE_SUBSTEP', payload: { parentId: 'memory', substepId: opPath, status: 'done', title } };
+            }
+            yield { type: 'UPDATE_STEP', payload: { id: 'memory', status: 'done' } };
+            if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
+
+            // 3. Write to Disk
+            yield { type: 'UPDATE_STEP', payload: { id: 'disk', status: 'active' } };
+            await FileSystemService.applyFileSystemChanges(operations, originalFiles, newFileStates);
+            yield { type: 'UPDATE_STEP', payload: { id: 'disk', status: 'done' } };
+            if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
+
+            // 4. Post-command
+            const postCommand = ''; // TODO: Get from config
+            if (postCommand) {
+                yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'active' } };
+
+                if (useReviewStore.getState().isSkipping) {
+                    yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'skipped', details: 'Skipped by user' } };
+                    useReviewStore.getState().actions.resetSkip();
+                } else {
+                    const startTime = Date.now();
+                    const postResult = await ShellService.executeShellCommand(postCommand);
+                    const duration = (Date.now() - startTime) / 1000;
+                    scriptResults.push({ command: postCommand, success: postResult.exitCode === 0, duration, summary: postResult.exitCode === 0 ? 'Success' : `Failed (code ${postResult.exitCode})`, output: `${postResult.stdout}\n${postResult.stderr}`.trim() });
+
+                    if (postResult.exitCode !== 0) {
+                        throw new Error(`Post-command failed with exit code ${postResult.exitCode}. Stderr: ${postResult.stderr}`);
+                    }
+                    yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'done' } };
+                }
+            } else {
+                yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'done', details: 'No command configured' } };
+            }
+            if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
+
+            // 5. Linter
+            const linterCommand = ''; // TODO: Get from config
+            if (linterCommand) {
+                yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'active' } };
+                const startTime = Date.now();
+                const errorCount = await ShellService.getErrorCount(linterCommand);
+                const duration = (Date.now() - startTime) / 1000;
+                scriptResults.push({ command: linterCommand, success: errorCount === 0, duration, summary: `${errorCount} error(s) found`, output: `Linter found ${errorCount} problems.` });
+                yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: `${errorCount} error(s) found` } };
+            } else {
+                yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: 'No command configured' } };
+            }
+
+            const fileReviewStates = new Map();
+            transaction.files?.forEach(file => {
+                fileReviewStates.set(file.id, { status: 'APPROVED' });
+            });
+
+            return { patchStatus: 'SUCCESS', fileReviewStates, scriptResults };
+
+        } catch (error) {
+            const errorMessage = getErrorMessage(error);
+            LoggerService.error(`Patch application failed: ${errorMessage}`);
+            
+            // Rollback filesystem changes
+            if (Object.keys(snapshot).length > 0) {
+                await FileSystemService.restoreSnapshot(snapshot);
+            }
+
+            // Update UI state to reflect failure
+            const steps = useReviewStore.getState().applySteps;
+            const activeStep = steps.find(s => s.status === 'active');
+            if (activeStep) {
+                yield { type: 'UPDATE_STEP', payload: { id: activeStep.id, status: 'failed', details: errorMessage } };
+                const activeIndex = steps.findIndex(s => s.id === activeStep.id);
+                for (let i = activeIndex + 1; i < steps.length; i++) {
+                    const step = steps[i];
+                    if (step) {
+                        yield { type: 'UPDATE_STEP', payload: { id: step.id, status: 'skipped', details: 'Skipped due to previous failure' } };
+                    }
+                }
+            }
+            
+            const fileReviewStates = new Map();
+            transaction.files?.forEach(file => {
+                 fileReviewStates.set(file.id, { status: 'FAILED', error: 'Patch application process failed' });
+            });
+
+            return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates, scriptResults: [] };
+        }
+    }
+  index.tsx: |-
+    import { render } from 'ink';
+    import App from './src/App';
+    import { useAppStore } from './src/stores/app.store';
+    import { useViewStore } from './src/stores/view.store';
+    import { useDetailStore } from './src/stores/detail.store';
+    import { useHistoryStore } from './src/stores/history.store';
+    import { useReviewStore } from './src/stores/review.store';
+    import { useTransactionStore } from './src/stores/transaction.store';
+    import { useCommitStore } from './src/stores/commit.store';
+    import { useNotificationStore } from './src/stores/notification.store';
+
+    const main = () => {
+        // Initialize stores
+        useTransactionStore.getState().actions.loadTransactions();
+        const args = process.argv.slice(2);
+
+        if (args[0] === 'debug-screen' && args[1]) {
+            const screenName = args[1].replace(/\.tsx$/, '');
+            const { actions: appActions } = useAppStore.getState();
+
+            switch (screenName) {
+                case 'DashboardScreen':
+                    appActions.showDashboardScreen();
+                    break;
+                case 'GitCommitScreen':
+                    useCommitStore.getState().actions.prepareCommitScreen();
+                    appActions.showGitCommitScreen();
+                    break;
+                case 'ReviewProcessingScreen':
+                    useReviewStore.getState().actions.load('1'); // Tx '1' is failure case
+                    useReviewStore.getState().actions.startProcessing('1');
+                    break;
+                case 'ReviewScreen':
+                    useReviewStore.getState().actions.load('1');
+                    appActions.showReviewScreen();
+                    break;
+                case 'TransactionDetailScreen':
+                    useDetailStore.getState().actions.load('3');
+                    appActions.showTransactionDetailScreen();
+                    break;
+                case 'TransactionHistoryScreen':
+                    useHistoryStore.getState().actions.load();
+                    appActions.showTransactionHistoryScreen();
+                    break;
+                case 'InitializationScreen':
+                     appActions.showInitScreen();
+                     break;
+                case 'SplashScreen':
+                     appActions.showSplashScreen();
+                     break;
+                case 'DebugMenu':
+                    appActions.showDashboardScreen();
+                    useViewStore.getState().actions.setActiveOverlay('debug');
+                    break;
+                case 'DebugLogScreen':
+                    appActions.showDashboardScreen();
+                    useViewStore.getState().actions.setActiveOverlay('log');
+                    break;
+                case 'NotificationScreen':
+                    appActions.showDashboardScreen();
+                    useNotificationStore.getState().actions.show({
+                        type: 'success', title: 'DEBUG', message: 'This is a test notification.',
+                    });
+                    break;
+                case 'SettingsScreen':
+                    appActions.showSettingsScreen();
+                    break;
+                case 'AiProcessingScreen':
+                    useReviewStore.getState().actions.load('1'); // load failure case
+                    useReviewStore.getState().actions.startAiAutoFix();
+                    break;
+                default:
+                    process.stderr.write(`Unknown debug screen: ${args[1]}\n`);
+                    process.exit(1);
+            }
+        }
+
+        // Check if we're running in an interactive terminal
+        if (process.stdin.isTTY && process.stdout.isTTY) {
+            // eslint-disable-next-line no-console
+            console.clear();
+            render(<App />);
+        } else {
+            process.stderr.write('Interactive terminal required. Please run in a terminal that supports raw input mode.\n');
+            process.exit(1);
+        }
+    };
+
+    main();
+  src/stores/transaction.store.ts: >
+    import { create } from 'zustand';
+
+    import { TransactionService } from '../services/transaction.service';
+
+    import { useViewStore } from './view.store';
+
+    import { useDashboardStore } from './dashboard.store';
+
+    import type { Transaction, TransactionStatus } from '../types/domain.types';
+
+
+    export type { Transaction };
+
+
+    interface TransactionState {
+        transactions: Transaction[];
+        actions: {
+            loadTransactions: () => void;
+            updateTransactionStatus: (id: string, status: TransactionStatus) => void;
+            updateTransaction: (id: string, updates: Partial<Transaction>) => void;
+            addTransaction: (transaction: Transaction) => void;
+            clearTransactions: () => void;
+        };
+    }
+
+
+    export const useTransactionStore = create<TransactionState>((set) => ({
+        transactions: [],
+        actions: {
+            loadTransactions: () => {
+                const transactions = TransactionService.getAllTransactions();
+                set({ transactions });
+            },
+            updateTransactionStatus: (id, status) => {
+                set(state => ({
+                    transactions: state.transactions.map(tx =>
+                        tx.id === id ? { ...tx, status, timestamp: Date.now() } : tx,
+                    ),
+                }));
+            },
+            updateTransaction: (id, updates) => {
+                set(state => ({
+                    transactions: state.transactions.map(tx =>
+                        tx.id === id ? { ...tx, ...updates } : tx,
+                    ),
+                }));
+            },
+            addTransaction: (transaction) => {
+                set(state => ({
+                    transactions: [transaction, ...state.transactions],
+                }));
+                useDashboardStore.getState().actions.setSelectedIndex(0);
+            },
+            clearTransactions: () => set({ transactions: [] }),
+        },
+    }));
+
+
+    // --- Selectors ---
+
+
+    /** Selects transactions by their status. */
+
+    export const selectTransactionsByStatus = (status: TransactionStatus) =>
+    (state: TransactionState) =>
+        state.transactions.filter(tx => tx.status === status);
+
+    /** Selects the transaction currently targeted by the view store. */
+
+    export const selectSelectedTransaction = (state: TransactionState):
+    Transaction | undefined => {
+        const { selectedTransactionId } = useViewStore.getState();
+        return state.transactions.find(t => t.id === selectedTransactionId);
+    };
+  src/services/transaction.service.ts: |-
+    import { createMockTransactions } from '../data/mocks';
+    import type { Transaction } from '../types/domain.types';
+
+    const revertTransaction = (_transactionId: string) => {
+        // In a real app, this would perform the revert operation (e.g., API call).
+        // The state update is now handled by the calling store.
+        // This is a no-op for the simulation, we just need the id.
+    };
+
+    export const TransactionService = {
+        revertTransaction,
+        getAllTransactions: (): Transaction[] => createMockTransactions(),
+    };
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 9

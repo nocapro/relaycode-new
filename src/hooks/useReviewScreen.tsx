@@ -130,7 +130,7 @@ export const useReviewScreen = () => { // eslint-disable-line max-lines-per-func
     const scripts = transaction?.scripts || [];
 
     const {
-        setSelectedItemIndex, toggleBodyView, setBodyView, startApplySimulation, approve,
+        setSelectedItemIndex, toggleBodyView, setBodyView, approve,
         rejectTransaction, tryRepairFile, tryInstruct, showBulkRepair, showBulkInstruct,
         executeBulkRepairOption, executeBulkInstructOption, confirmHandoff,
         navigateScriptErrorUp, navigateScriptErrorDown, toggleFileApproval,
@@ -173,13 +173,7 @@ export const useReviewScreen = () => { // eslint-disable-line max-lines-per-func
     // --- Input Handlers ---
 
     const handleGlobalInput = (input: string, key: Key): boolean => {
-        if (input === '1' && transaction) { // For demo purposes
-            startApplySimulation(transaction.id, 'success'); return true;
-        }
-        if (input === '2' && transaction) { // For demo purposes
-            startApplySimulation(transaction.id, 'failure'); return true;
-        }
-        // The 'q' (quit/back) is now handled by the global hotkey hook.
+          // The 'q' (quit/back) is now handled by the global hotkey hook.
 
         const currentItem = navigableItems[selectedItemIndex];
         if (input.toLowerCase() === 'd' && currentItem?.type === 'file') {
