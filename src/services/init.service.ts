@@ -1,9 +1,11 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { useInitStore } from '../stores/init.store';
+import { useConfigStore } from '../stores/config.store';
 import { INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS } from '../constants/init.constants';
 import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME, GITIGNORE_FILE_NAME, GITIGNORE_COMMENT, SYSTEM_PROMPT_FILE_NAME } from '../constants/fs.constants';
 import { LoggerService } from './logger.service';
+import { ConfigService } from './config.service';
 import { ShellService } from './shell.service';
 import { getSystemPrompt } from './prompt.service';
 import { ClipboardService } from './clipboard.service';
@@ -148,24 +150,29 @@ const resumeInitializationProcess = async () => {
         await delay(300);
         if (!configFound) {
             const defaultConfig = {
-                $schema: 'https://relay.noca.pro/schema.json',
+                $schema: "https://relay.noca.pro/schema.json",
                 projectId,
                 watcher: {
-                    preferredStrategy: 'auto',
+                  preferredStrategy: "auto",
+                  clipboardPollInterval: 2000,
+                  enableBulkProcessing: false,
+                  bulkSize: 5,
+                  bulkTimeout: 30000,
                 },
                 git: {
-                    autoCommit: false,
-                    autoGitBranch: {
-                        enabled: false,
-                        pattern: 'relay/{short_hash}',
-                    },
+                  autoCommit: false,
+                  autoGitBranch: {
+                    enabled: false,
+                    prefix: "relay/",
+                    pattern: "relay/{short_prompt}",
+                  },
                 },
                 patch: {
-                    minFileChanges: 0,
-                    maxFileChanges: null,
-                    linter: { command: '', maxErrors: 0 },
-                    scripts: { pre: '', post: '' },
-                    autoApprove: false,
+                  minFileChanges: 0,
+                  maxFileChanges: 10,
+                  linter: { command: "", maxErrors: 0 },
+                  scripts: { pre: "", post: "" },
+                  autoApprove: false,
                 },
             };
             await fs.writeFile(path.join(CWD, CONFIG_FILE_NAME_JSON), JSON.stringify(defaultConfig, null, 2));
@@ -195,13 +202,18 @@ const resumeInitializationProcess = async () => {
 
         // Task: Generate system prompt
         actions.updateConfigureTask('prompt', 'active');
-        await delay(300);
-        const systemPrompt = getSystemPrompt(projectId!);
-        const systemPromptPath = path.join(CWD, STATE_DIRECTORY_NAME, 'prompts', SYSTEM_PROMPT_FILE_NAME);
-        await fs.writeFile(systemPromptPath, systemPrompt);
-        LoggerService.info(`Generated system prompt at ${systemPromptPath}`);
-        actions.updateConfigureTask('prompt', 'done');
+        await delay(300);        
+        const configForPrompt = await ConfigService.loadConfig(CWD);
 
+        if (configForPrompt) {
+            const systemPrompt = getSystemPrompt(projectId!, configForPrompt);
+            const systemPromptPath = path.join(CWD, STATE_DIRECTORY_NAME, 'prompts', SYSTEM_PROMPT_FILE_NAME);
+            await fs.writeFile(systemPromptPath, systemPrompt);
+            LoggerService.info(`Generated system prompt at ${systemPromptPath}`);
+            actions.updateConfigureTask('prompt', 'done');
+        } else {
+            LoggerService.error('Failed to load configuration file for prompt generation.');
+        }
         // Task: Update .gitignore
         await delay(150);
         if (interactiveChoice === 'ignore') {
@@ -232,6 +244,7 @@ const resumeInitializationProcess = async () => {
         actions.setPhase('FINALIZE');
         LoggerService.info('Initialization process finalized.');
         await ClipboardService.copySystemPrompt(projectId);
+        await useConfigStore.getState().actions.initializeConfig();
     }
 };
 

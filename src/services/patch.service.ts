@@ -7,11 +7,23 @@ import { ShellService } from './shell.service';
 import { getErrorMessage } from '../utils/errors';
 import { LoggerService } from './logger.service';
 import { PersistenceService } from './persistence.service';
+import type { Config } from '../types/config.types';
 
 export async function* applyPatch(
     transaction: Transaction,
+    config: Config,
 ): AsyncGenerator<ApplyUpdate, SimulationResult> {
-    const { operations = [], hash: uuid, message, prompt, reasoning } = transaction;
+    const { operations = [], id: uuid, message, prompt, reasoning } = transaction;
+
+    if (await PersistenceService.hasBeenProcessed(uuid)) {
+        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'skipped', details: `Transaction ${uuid} has already been processed.` } };
+        const fileReviewStates = new Map();
+        transaction.files?.forEach(file => {
+             fileReviewStates.set(file.id, { status: 'REJECTED', error: 'Transaction has already been processed.' });
+        });
+        return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+    }
+
     const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
         if (op.type === 'rename') {
             acc.push(op.from, op.to);
@@ -23,15 +35,36 @@ export async function* applyPatch(
 
     let snapshot: FileSnapshot = {};
     const scriptResults: ScriptResult[] = [];
-    
+
+    const preCommand = config.patch.scripts.pre;
+    if (preCommand) {
+        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'active' } };
+        if (useReviewStore.getState().isSkipping) {
+            yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'skipped', details: 'Skipped by user' } };
+            useReviewStore.getState().actions.resetSkip();
+        } else {
+            const preResult = await ShellService.executeShellCommand(preCommand);
+            if (preResult.exitCode !== 0) {
+                const details = `Pre-command failed with code ${preResult.exitCode}. Stderr: ${preResult.stderr}`;
+                yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'failed', details } };
+                return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates: new Map() };
+            }
+            yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'done' } };
+        }
+    } else {
+        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'done', details: 'No command configured' } };
+    }
+
+    if (useReviewStore.getState().isCancelling) return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates: new Map() };
+
     try {
         // 1. Take Snapshot
         yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'active' } };
         snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
-        
+
         const stateFile: StateFile = {
             uuid,
-            projectId: 'relaycode-tui-project', // TODO: Get from config
+            projectId: config.projectId,
             createdAt: new Date().toISOString(),
             approved: false,
             gitCommitMsg: message,
@@ -87,7 +120,7 @@ export async function* applyPatch(
         if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
 
         // 4. Post-command
-        const postCommand = ''; // TODO: Get from config
+        const postCommand = config.patch.scripts.post;
         if (postCommand) {
             yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'active' } };
 
@@ -111,13 +144,13 @@ export async function* applyPatch(
         if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
 
         // 5. Linter
-        const linterCommand = ''; // TODO: Get from config
-        if (linterCommand) {
+        const linterCommand = config.patch.linter;
+        if (linterCommand.command) {
             yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'active' } };
             const startTime = Date.now();
-            const errorCount = await ShellService.getErrorCount(linterCommand);
+            const errorCount = await ShellService.getErrorCount(linterCommand.command);
             const duration = (Date.now() - startTime) / 1000;
-            scriptResults.push({ command: linterCommand, success: errorCount === 0, duration, summary: `${errorCount} error(s) found`, output: `Linter found ${errorCount} problems.` });
+            scriptResults.push({ command: linterCommand.command, success: errorCount === 0, duration, summary: `${errorCount} error(s) found`, output: `Linter found ${errorCount} problems.` });
             yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: `${errorCount} error(s) found` } };
         } else {
             yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: 'No command configured' } };
@@ -128,15 +161,13 @@ export async function* applyPatch(
             fileReviewStates.set(file.id, { status: 'APPROVED' });
         });
 
-        await PersistenceService.commitState(uuid);
-
         return { patchStatus: 'SUCCESS', fileReviewStates, scriptResults };
 
     } catch (error) {
         const errorMessage = getErrorMessage(error);
         LoggerService.error(`Patch application failed: ${errorMessage}`);
-        
-        await PersistenceService.deletePendingState(transaction.hash);
+
+        await PersistenceService.deletePendingState(transaction.id);
         // Rollback filesystem changes
         if (Object.keys(snapshot).length > 0) {
             await FileSystemService.restoreSnapshot(snapshot);

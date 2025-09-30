@@ -1,3 +1,40 @@
+current relaycode-tui project UI has been approved as prototyping simulation
+
+so lets make the program backend production ready, no mock, no simulation, all real. all without causing UI regression. start with apply patches from clipboard flow which is the call to parseLLMResponse which comes from the external relaycode-core package, while doing parseLLMResponse, show review processing screen. basically after user pasting should directly show review processing screen. except when the text is not valid, show notification
+
+important:
+
+1. relaycode.old is the old production version for you to see the backend and flow logic as bare minimum implementation
+2. use HOF, no OOP no classes.
+
+ "relaycode.old/src/core/transaction.ts",
+  "relaycode.old/src/core/clipboard.ts",
+  "relaycode.old/src/core/state.ts",
+  "relaycode.old/src/core/db.ts",
+  "relaycode.old/src/commands/watch.ts",
+  "relaycode.old/src/utils/fs.ts",
+  "relaycode.old/src/utils/shell.ts",
+  "relaycode.old/src/core/config.ts",
+  "src/services/clipboard.service.ts",
+  "src/services/patch.service.ts",
+  "src/services/persistence.service.ts",
+  "src/services/review.service.ts",
+  "src/services/transaction.service.ts",
+  "src/services/fs.service.ts",
+  "src/services/shell.service.ts",
+  "src/services/logger.service.ts",
+  "src/stores/review.store.ts",
+  "src/stores/transaction.store.ts",
+  "src/stores/app.store.ts",
+  "src/hooks/useReviewProcessingScreen.tsx",
+  "src/hooks/useReviewScreen.tsx",
+  "src/components/ReviewProcessingScreen.tsx",
+  "src/components/ReviewScreen.tsx",
+  "src/constants/review.constants.ts",
+  "src/types/domain.types.ts",
+  "src/types/config.types.ts"
+
+===
 
 current relaycode-tui project UI has been approved as prototyping simulation
 
@@ -10,6 +47,61 @@ important:
 3. docs/relaycode-tui/review-processing-screen.readme.md is your guardrails for UI and UX
 4. you are free to improve relaycode.old/packages/relaycode-core for separated concerns and programmatic api extension
 5. you can use relaycode.old/packages/konro/src/index.ts
+
+    "docs/relaycode-tui/review-processing-screen.readme.md",
+    "src/components/ReviewProcessingScreen.tsx",
+    "src/services/patch.service.ts",
+    "src/services/shell.service.ts",
+    "src/services/persistence.service.ts",
+    "src/services/transaction.service.ts",
+    "src/hooks/useReviewProcessingScreen.tsx",
+    "src/stores/review.store.ts",
+    "src/services/review.service.ts",
+    "src/constants/review.constants.ts",
+    "src/stores/transaction.store.ts",
+    "src/stores/app.store.ts",
+    "src/types/domain.types.ts",
+    "src/components/ReviewScreen.tsx",
+    "src/hooks/useReviewScreen.tsx",
+    "src/services/logger.service.ts",
+    "src/services/fs.service.ts",
+    "src/utils/errors.ts",
+    "relaycode.old/src/index.ts",
+    "relaycode.old/src/core/transaction.ts",
+    "relaycode.old/packages/relaycode-core/src/index.ts",
+    "relaycode.old/packages/relaycode-core/src/parser.ts",
+    "relaycode.old/packages/relaycode-core/src/patch.ts",
+    "relaycode.old/packages/relaycode-core/src/types.ts",
+    "relaycode.old/packages/relaycode-core/src/constants.ts",
+    "relaycode.old/packages/relaycode-core/src/logger.ts",
+    "relaycode.old/src/core/state.ts",
+    "relaycode.old/src/core/db.ts",
+    "relaycode.old/src/utils/fs.ts",
+    "relaycode.old/src/utils/shell.ts",
+    "relaycode.old/src/commands/apply.ts",
+    "relaycode.old/package.json",
+    "relaycode.old/tsconfig.json",
+
+    "src/components/SettingsScreen.tsx",
+    "src/data/mocks.ts",
+    "src/hooks/useDebugLogScreen.tsx",
+    "src/hooks/useDebugMenu.tsx",
+    "src/hooks/useReviewScreen.tsx",
+    "src/services/clipboard.service.ts",
+    "src/services/init.service.ts",
+    "src/services/logger.service.ts",
+    "src/services/patch.service.ts",
+    "src/services/review.service.ts",
+    "src/services/shell.service.ts",
+    "src/services/transaction.service.ts",
+    "src/stores/detail.store.ts",
+    "src/stores/review.store.ts",
+    "src/types/domain.types.ts",
+
+    "src/services/logger.service.ts",
+    "src/services/review.service.ts",
+    "src/stores/detail.store.ts",
+    "src/stores/review.store.ts"
 
 === DONE
 

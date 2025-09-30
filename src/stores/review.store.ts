@@ -3,6 +3,7 @@ import { useAppStore } from './app.store';
 import { useTransactionStore } from './transaction.store';
 import { useViewStore } from './view.store';
 import { AiService } from '../services/ai.service';
+import { useConfigStore } from './config.store';
 import { ReviewService } from '../services/review.service';
 import { INITIAL_APPLY_STEPS, PATCH_STATUS, REVIEW_BODY_VIEWS, BULK_INSTRUCT_OPTIONS, BULK_REPAIR_OPTIONS, INITIAL_AI_PROCESSING_STEPS } from '../constants/review.constants';
 import type { FileReviewStatus, ScriptResult } from '../types/domain.types';
@@ -169,6 +170,14 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
             const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
             if (!transaction) return;
 
+            const { config } = useConfigStore.getState();
+            if (!config) {
+                // This should not happen if init logic is correct, but as a safeguard:
+                // TODO: use notification store to show error
+                get().actions.updateApplyStep('pre-command', 'failed', 'Configuration not loaded.');
+                return;
+            }
+
             const { showReviewProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
             const { updateApplyStep, addApplySubstep, updateApplySubstep } = get().actions;
             const { updateTransaction } = useTransactionStore.getState().actions;
@@ -183,7 +192,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
             });
 
             showReviewProcessingScreen();
-            const simulationGenerator = ReviewService.startPatchApplicationProcess(transactionId);
+            const simulationGenerator = ReviewService.startPatchApplicationProcess(transaction, config);
             let simulationResult: SimulationResult;
 
             // Manually iterate to get the return value from the async generator

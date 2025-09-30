@@ -1,0 +1,1173 @@
+uuid: e75a7c29-373b-410a-85b9-44585c54c34a
+projectId: relaycode-new
+createdAt: '2025-09-30T07:12:46.847Z'
+gitCommitMsg: >-
+  feat(patch): Implement production-ready patch application engine
+
+  Refactors the `patch.service` and related components to move from a simulated
+  prototype to a fully functional, production-ready patch application engine.
+
+  Key changes include: - Integrating `config.store` to make the patch process
+  configurable (pre/post commands, linter, project ID). - Implementing real
+  script execution via `shell.service` for pre-command, post-command, and linter
+  steps. - Adding a `pre-command` step to the UI processing flow. - Ensuring
+  atomicity by wrapping filesystem and state changes in a try/catch block with
+  proper rollback logic. - Writing a 'pending' state to the database before
+  applying changes and removing the premature 'commit' call. - Adding a check to
+  prevent re-processing of already completed (committed or undone) transactions.
+promptSummary: >-
+  Execute Part 3 of the master plan to make the patch application engine
+  production-ready.
+reasoning:
+  - >-
+    Executing Part 3 of the master plan to build a production-ready patch
+    application engine.
+  - '### Part 3, Step 1 & 2: Integrate Configuration & Real Script Execution'
+  - >-
+    First, I'll add the new `pre-command` step to the UI constants. This ensures
+    the UI can display the status of the pre-command script execution.
+  - >-
+    Next, I will modify the review store. The `startProcessing` action will now
+    fetch the application configuration and pass both the transaction object and
+    the configuration to the processing service. This is the entry point for
+    making the patch process configurable.
+  - '### Part 3, Step 3: Implement Atomic State and Filesystem Management'
+  - >-
+    Now, I will overhaul `patch.service.ts` to implement the full,
+    production-ready patch application logic. This involves:
+  - 1.  Changing the function signature to accept the `config` object.
+  - >-
+    2.  Adding a pre-check to prevent re-processing of already-handled
+    transactions.
+  - 3.  Implementing the `pre-command` script execution step.
+  - >-
+    4.  Replacing hardcoded script commands with values from the `config`
+    object.
+  - 5.  Ensuring state is written as 'pending' before filesystem changes occur.
+  - >-
+    6.  Removing the premature call to `commitState`, as approval now happens
+    separately in the UI.
+  - >-
+    7.  Ensuring the `try...catch` block provides atomic rollback for both the
+    filesystem and the database state.
+operations:
+  - type: write
+    path: src/constants/review.constants.ts
+    content: >+
+      --- src/constants/review.constants.ts
+
+      +++ src/constants/review.constants.ts
+
+      @@ -4,6 +4,7 @@
+        * Constants for the Review screen and process.
+        */
+       export const INITIAL_APPLY_STEPS: ApplyStep[] = [
+      +    { id: 'pre-command', title: 'Running pre-command script...', status:
+      'pending', substeps: [] },
+           { id: 'snapshot', title: 'Reading initial file snapshot...', status: 'pending' },
+           { id: 'memory', title: 'Applying operations to memory...', status: 'pending', substeps: [] },
+           { id: 'disk', title: 'Writing changes to disk...', status: 'pending', substeps: [] },
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/stores/review.store.ts
+    content: >+
+      --- src/stores/review.store.ts
+
+      +++ src/stores/review.store.ts
+
+      @@ -3,6 +3,7 @@
+       import { useTransactionStore } from './transaction.store';
+       import { useViewStore } from './view.store';
+       import { AiService } from '../services/ai.service';
+      +import { useConfigStore } from './config.store';
+       import { ReviewService } from '../services/review.service';
+       import { INITIAL_APPLY_STEPS, PATCH_STATUS, REVIEW_BODY_VIEWS, BULK_INSTRUCT_OPTIONS, BULK_REPAIR_OPTIONS, INITIAL_AI_PROCESSING_STEPS } from '../constants/review.constants';
+       import type { FileReviewStatus, ScriptResult } from '../types/domain.types';
+      @@ -165,6 +166,14 @@
+                   const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                   if (!transaction) return;
+       
+      +            const { config } = useConfigStore.getState();
+
+      +            if (!config) {
+
+      +                // This should not happen if init logic is correct, but
+      as a safeguard:
+
+      +                // TODO: use notification store to show error
+
+      +                get().actions.updateApplyStep('pre-command', 'failed',
+      'Configuration not loaded.');
+
+      +                return;
+
+      +            }
+
+      +
+                   const { showReviewProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
+                   const { updateApplyStep, addApplySubstep, updateApplySubstep } = get().actions;
+                   const { updateTransaction } = useTransactionStore.getState().actions;
+      @@ -179,7 +188,7 @@
+                   });
+       
+                   showReviewProcessingScreen();
+      -            const simulationGenerator =
+      ReviewService.startPatchApplicationProcess(transactionId);
+
+      +            const simulationGenerator =
+      ReviewService.startPatchApplicationProcess(transaction, config);
+                   let simulationResult: SimulationResult;
+       
+                   // Manually iterate to get the return value from the async generator
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/patch.service.ts
+    content: >+
+      --- src/services/patch.service.ts
+
+      +++ src/services/patch.service.ts
+
+      @@ -7,12 +7,25 @@
+       import { getErrorMessage } from '../utils/errors';
+       import { LoggerService } from './logger.service';
+       import { PersistenceService } from './persistence.service';
+      +import type { Config } from '../types/config.types';
+       
+       export async function* applyPatch(
+           transaction: Transaction,
+      +    config: Config,
+       ): AsyncGenerator<ApplyUpdate, SimulationResult> {
+      -    const { operations = [], hash: uuid, message, prompt, reasoning } =
+      transaction;
+
+      +    const { operations = [], id: uuid, message, prompt, reasoning } =
+      transaction;
+
+      +
+
+      +    if (await PersistenceService.hasBeenProcessed(uuid)) {
+
+      +        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command',
+      status: 'skipped', details: `Transaction ${uuid} has already been
+      processed.` } };
+
+      +        const fileReviewStates = new Map();
+
+      +        transaction.files?.forEach(file => {
+
+      +             fileReviewStates.set(file.id, { status: 'REJECTED', error:
+      'Transaction has already been processed.' });
+
+      +        });
+
+      +        return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+
+      +    }
+
+      +
+           const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
+               if (op.type === 'rename') {
+                   acc.push(op.from, op.to);
+      @@ -24,14 +37,36 @@
+       
+           let snapshot: FileSnapshot = {};
+           const scriptResults: ScriptResult[] = [];
+      -    
+
+      +
+
+      +    const preCommand = config.patch.preCommand;
+
+      +    if (preCommand) {
+
+      +        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command',
+      status: 'active' } };
+
+      +        if (useReviewStore.getState().isSkipping) {
+
+      +            yield { type: 'UPDATE_STEP', payload: { id: 'pre-command',
+      status: 'skipped', details: 'Skipped by user' } };
+
+      +            useReviewStore.getState().actions.resetSkip();
+
+      +        } else {
+
+      +            const preResult = await
+      ShellService.executeShellCommand(preCommand);
+
+      +            if (preResult.exitCode !== 0) {
+
+      +                const details = `Pre-command failed with code
+      ${preResult.exitCode}. Stderr: ${preResult.stderr}`;
+
+      +                yield { type: 'UPDATE_STEP', payload: { id:
+      'pre-command', status: 'failed', details } };
+
+      +                return { patchStatus: 'PARTIAL_FAILURE',
+      fileReviewStates: new Map() };
+
+      +            }
+
+      +            yield { type: 'UPDATE_STEP', payload: { id: 'pre-command',
+      status: 'done' } };
+
+      +        }
+
+      +    } else {
+
+      +        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command',
+      status: 'done', details: 'No command configured' } };
+
+      +    }
+
+      +
+
+      +    if (useReviewStore.getState().isCancelling) return { patchStatus:
+      'PARTIAL_FAILURE', fileReviewStates: new Map() };
+
+      +
+           try {
+               // 1. Take Snapshot
+               yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'active' } };
+               snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
+      -        
+
+      +
+               const stateFile: StateFile = {
+                   uuid,
+      -            projectId: 'relaycode-tui-project', // TODO: Get from config
+
+      +            projectId: config.core.projectId ?? 'unknown',
+                   createdAt: new Date().toISOString(),
+                   approved: false,
+                   gitCommitMsg: message,
+      @@ -96,7 +131,7 @@
+               if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
+       
+               // 4. Post-command
+      -        const postCommand = ''; // TODO: Get from config
+
+      +        const postCommand = config.patch.postCommand;
+               if (postCommand) {
+                   yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'active' } };
+       
+      @@ -122,7 +157,7 @@
+               if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
+       
+               // 5. Linter
+      -        const linterCommand = ''; // TODO: Get from config
+
+      +        const linterCommand = config.patch.linter;
+               if (linterCommand) {
+                   yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'active' } };
+                   const startTime = Date.now();
+      @@ -138,15 +173,13 @@
+                   fileReviewStates.set(file.id, { status: 'APPROVED' });
+               });
+       
+      -        await PersistenceService.commitState(uuid);
+
+      -
+               return { patchStatus: 'SUCCESS', fileReviewStates, scriptResults };
+       
+           } catch (error) {
+               const errorMessage = getErrorMessage(error);
+               LoggerService.error(`Patch application failed: ${errorMessage}`);
+      -        
+
+      -        await PersistenceService.deletePendingState(transaction.hash);
+
+      +
+
+      +        await PersistenceService.deletePendingState(transaction.id);
+               // Rollback filesystem changes
+               if (Object.keys(snapshot).length > 0) {
+                   await FileSystemService.restoreSnapshot(snapshot);
+
+    patchStrategy: standard-diff
+snapshot:
+  src/constants/review.constants.ts: |-
+    import type { ApplyStep } from '../stores/review.store';
+    import type { ActionItem } from '../types/actions.types';
+
+    /**
+     * Constants for the Review screen and process.
+     */
+    export const INITIAL_APPLY_STEPS: ApplyStep[] = [
+        { id: 'snapshot', title: 'Reading initial file snapshot...', status: 'pending' },
+        { id: 'memory', title: 'Applying operations to memory...', status: 'pending', substeps: [] },
+        { id: 'disk', title: 'Writing changes to disk...', status: 'pending', substeps: [] },
+        { id: 'post-command', title: 'Running post-command script...', status: 'pending', substeps: [] },
+        { id: 'linter', title: 'Analyzing changes with linter...', status: 'pending', substeps: [] },
+    ];
+
+    export const INITIAL_AI_PROCESSING_STEPS: ApplyStep[] = [
+        { id: 'prompt', title: 'Preparing auto-repair prompts...', status: 'pending' },
+        { id: 'request', title: 'Requesting fixes from AI...', status: 'pending', substeps: [] },
+        { id: 'parse', title: 'Parsing AI responses...', status: 'pending' },
+        { id: 'apply', title: 'Applying new patches...', status: 'pending', substeps: [] },
+    ];
+
+    export const REVIEW_BODY_VIEWS = {
+        COMMIT_MESSAGE: 'commit_message',
+        DIFF: 'diff',
+        PROMPT: 'prompt',
+        REASONING: 'reasoning',
+        SCRIPT_OUTPUT: 'script_output',
+        BULK_REPAIR: 'bulk_repair',
+        CONFIRM_HANDOFF: 'confirm_handoff',
+        BULK_INSTRUCT: 'bulk_instruct',
+        NONE: 'none',
+    } as const;
+
+    export const PATCH_STATUS = {
+        SUCCESS: 'SUCCESS',
+        PARTIAL_FAILURE: 'PARTIAL_FAILURE',
+    } as const;
+
+    export const BULK_REPAIR_OPTIONS = [
+        '(1) Copy Bulk Re-apply Prompt (for single-shot AI)',
+        '(2) Bulk Change Strategy & Re-apply',
+        '(3) Handoff to External Agent',
+        '(4) Bulk Abandon All Failed Files',
+        '(5) Auto-repair with AI',
+        '(Esc) Cancel',
+    ] as const;
+
+    export const BULK_INSTRUCT_OPTIONS = [
+        '(1) Copy Bulk Re-instruct Prompt (for single-shot AI)',
+        '(2) Handoff to External Agent',
+        '(3) Bulk Un-reject All Files (revert to original)',
+        '(4) Cancel',
+    ] as const;
+
+    interface ReviewFooterConfig {
+        isFileSelected: boolean;
+        fileStatus?: 'FAILED' | 'REJECTED' | 'OTHER';
+        currentItemType?: 'file' | 'script' | 'reasoning' | 'prompt' | 'commit_message';
+        hasFailedFiles: boolean;
+        hasRejectedFiles: boolean;
+        hasApprovedFiles: boolean;
+    }
+
+    export const REVIEW_FOOTER_ACTIONS = {
+        DIFF_VIEW: [
+            { key: '↑↓', label: 'Next/Prev File' },
+            { key: 'PgUp/PgDn', label: 'Scroll' },
+            { key: '←/D/Esc', label: 'Back' },
+        ] as const,
+        PROMPT_VIEW: [
+            { key: '↑↓', label: 'Next/Prev Item' },
+            { key: 'PgUp/PgDn', label: 'Scroll' },
+            { key: '←/P/Ent', label: 'Collapse' },
+            { key: 'C', label: 'Copy Mode' },
+        ] as const,
+        REASONING_VIEW: [
+            { key: '↑↓', label: 'Next/Prev Item' },
+            { key: 'PgUp/PgDn', label: 'Scroll' },
+            { key: '←/R/Ent', label: 'Collapse' },
+            { key: 'C', label: 'Copy Mode' },
+        ] as const,
+        COMMIT_MESSAGE_VIEW: [
+            { key: '↑↓', label: 'Next/Prev Item' },
+            { key: 'PgUp/PgDn', label: 'Scroll' },
+            { key: '←/M/Ent', label: 'Collapse' },
+            { key: 'C', label: 'Copy Mode' },
+        ] as const,
+        SCRIPT_OUTPUT_VIEW: [
+            { key: '↑↓', label: 'Next/Prev Item' },
+            { key: 'PgUp/PgDn', label: 'Scroll' },
+            { key: 'J↓/K↑', label: 'Next/Prev Error' },
+            { key: 'C', label: 'Copy Output' },
+            { key: '←/Ent/Esc', label: 'Back' },
+        ] as const,
+        BULK_REPAIR_VIEW: { text: 'Use (↑↓) Nav · (Enter) Select · (1-4) Jump · (Esc) Cancel' } as const,
+        BULK_INSTRUCT_VIEW: { text: 'Use (↑↓) Nav · (Enter) Select · (1-4) Jump · (Esc) Cancel' } as const,
+        HANDOFF_CONFIRM_VIEW: [
+            { key: 'Enter', label: 'Confirm Handoff' },
+            { key: 'Esc', label: 'Cancel' },
+        ] as const,
+        MAIN_VIEW: (config: ReviewFooterConfig): ActionItem[] => {
+            const actions: ActionItem[] = [{ key: '↑↓', label: 'Nav' }];
+
+            if (config.isFileSelected) {
+                if (config.fileStatus !== 'FAILED') actions.push({ key: 'Spc', label: 'Toggle' });
+                actions.push({ key: 'D/Ent', label: 'Diff' });
+                if (config.fileStatus === 'FAILED') actions.push({ key: 'T', label: 'Try Repair' });
+                if (config.fileStatus === 'REJECTED') actions.push({ key: 'I', label: 'Instruct' });
+            } else if (config.currentItemType === 'script') {
+                actions.push({ key: 'Ent', label: 'Expand Details' });
+            } else {
+                actions.push({ key: 'Ent', label: 'Expand' });
+            }
+
+            actions.push({ key: 'M', label: 'Message' });
+            actions.push({ key: 'P', label: 'Prompt' });
+            actions.push({ key: 'R', label: 'Reasoning' });
+            if (config.hasFailedFiles) actions.push({ key: 'Shift+T', label: 'Bulk Repair' });
+            if (config.hasRejectedFiles) actions.push({ key: 'Shift+I', label: 'Bulk Instruct' });
+
+            actions.push({ key: 'C', label: 'Copy' });
+
+            if (config.hasApprovedFiles) actions.push({ key: 'A', label: 'Approve' });
+            actions.push({ key: 'X', label: 'Reject Tx' });
+            actions.push({ key: '←/Q/Esc', label: 'Back' });
+            return actions;
+        },
+    };
+
+    export const getReviewProcessingFooterActions = (
+        isSkippable: boolean,
+    ): readonly ActionItem[] => {
+        const actions: ActionItem[] = [{ key: 'Ctrl+C', label: 'Cancel Process' }];
+        if (isSkippable) {
+            actions.push({ key: 'S', label: 'Skip Script' });
+        }
+        return actions;
+    };
+  src/stores/review.store.ts: >-
+    import { create } from 'zustand';
+
+    import { useAppStore } from './app.store';
+
+    import { useTransactionStore } from './transaction.store';
+
+    import { useViewStore } from './view.store';
+
+    import { AiService } from '../services/ai.service';
+
+    import { ReviewService } from '../services/review.service';
+
+    import { INITIAL_APPLY_STEPS, PATCH_STATUS, REVIEW_BODY_VIEWS,
+    BULK_INSTRUCT_OPTIONS, BULK_REPAIR_OPTIONS, INITIAL_AI_PROCESSING_STEPS }
+    from '../constants/review.constants';
+
+    import type { FileReviewStatus, ScriptResult } from '../types/domain.types';
+
+
+    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve,
+    ms));
+
+
+    export interface ApplyStep {
+        id: string;
+        title: string;
+        status: 'pending' | 'active' | 'done' | 'failed' | 'skipped';
+        details?: string;
+        substeps?: ApplyStep[];
+        startTime?: number;
+        duration?: number;
+    }
+
+
+    export type ReviewBodyView = (typeof REVIEW_BODY_VIEWS)[keyof typeof
+    REVIEW_BODY_VIEWS];
+
+    export type PatchStatus = (typeof PATCH_STATUS)[keyof typeof PATCH_STATUS];
+
+    export type ApplyUpdate =
+        | { type: 'UPDATE_STEP'; payload: { id: string; status: ApplyStep['status']; duration?: number; details?: string } }
+        | { type: 'ADD_SUBSTEP'; payload: { parentId: string; substep: Omit<ApplyStep, 'substeps'> } }
+        | { type: 'UPDATE_SUBSTEP'; payload: { parentId: string; substepId: string; status: ApplyStep['status']; title?: string } };
+
+    export interface SimulationResult {
+        patchStatus: PatchStatus;
+        fileReviewStates: Map<string, { status: FileReviewStatus; error?: string }>;
+        scriptResults?: ScriptResult[];
+    }
+
+
+    interface ReviewState {
+        patchStatus: PatchStatus;
+        applySteps: ApplyStep[];
+        selectedItemIndex: number;
+        bodyView: ReviewBodyView;
+        scriptErrorIndex: number;
+        processingStartTime: number | null;
+        fileReviewStates: Map<string, { status: FileReviewStatus; error?: string; details?: string }>;
+
+        selectedBulkRepairOptionIndex: number;
+        selectedBulkInstructOptionIndex: number;
+        isCancelling: boolean;
+        isSkipping: boolean;
+
+        // AI auto-repair state
+        aiProcessingSteps: ApplyStep[];
+        aiProcessingStartTime: number | null;
+
+        actions: {
+            load: (transactionId: string, initialState?: Partial<Pick<ReviewState, 'bodyView' | 'selectedBulkRepairOptionIndex'>>) => void;
+            setSelectedItemIndex: (index: number) => void;
+            toggleBodyView: (view: Extract<
+                ReviewBodyView, 'prompt' | 'bulk_instruct' | 'commit_message' |
+                'diff' | 'reasoning' | 'script_output' | 'bulk_repair' | 'confirm_handoff'
+            >) => void;
+            setBodyView: (view: ReviewBodyView) => void;
+            approve: () => void;
+            rejectTransaction: () => void;
+            startProcessing: (transactionId: string) => void;
+            tryRepairFile: (fileId: string) => void;
+            showBulkRepair: () => void;
+            executeBulkRepairOption: (option: number) => Promise<void>;
+            skipCurrentStep: () => void;
+            resetSkip: () => void;
+            tryInstruct: (fileId: string) => void;
+            cancelProcessing: () => void;
+            startAiAutoFix: () => void;
+            showBulkInstruct: () => void;
+            executeBulkInstructOption: (option: number) => Promise<void>;
+            confirmHandoff: () => void;
+            navigateScriptErrorUp: () => void;
+            navigateScriptErrorDown: () => void;
+            updateApplyStep: (id: string, status: ApplyStep['status'], details?: string) => void;
+            addApplySubstep: (parentId: string, substep: Omit<ApplyStep, 'substeps'>) => void;
+            updateApplySubstep: (parentId: string, substepId: string, status: ApplyStep['status'], title?: string) => void;
+            updateAiProcessingStep: (id: string, status: ApplyStep['status'], details?: string) => void;
+            addAiProcessingSubstep: (parentId: string, substep: Omit<ApplyStep, 'substeps'>) => void;
+            updateAiProcessingSubstep: (parentId: string, substepId: string, status: ApplyStep['status'], title?: string) => void;
+            updateFileReviewStatus: (fileId: string, status: FileReviewStatus, error?: string, details?: string) => void;
+            toggleFileApproval: (fileId: string) => void;
+            rejectAllFiles: () => void;
+            navigateBulkRepairUp: () => void;
+            navigateBulkRepairDown: () => void;
+            navigateBulkInstructUp: () => void;
+            navigateBulkInstructDown: () => void;
+        };
+    }
+
+
+    export const useReviewStore = create<ReviewState>((set, get) => ({
+        patchStatus: PATCH_STATUS.SUCCESS,
+        applySteps: INITIAL_APPLY_STEPS,
+        selectedItemIndex: 0,
+        bodyView: REVIEW_BODY_VIEWS.NONE,
+        scriptErrorIndex: 0,
+        processingStartTime: null,
+        fileReviewStates: new Map(),
+        selectedBulkRepairOptionIndex: 0,
+        selectedBulkInstructOptionIndex: 0,
+        isCancelling: false,
+        isSkipping: false,
+        aiProcessingSteps: [],
+        aiProcessingStartTime: null,
+
+        actions: {
+            load: (transactionId, initialState) => {
+                const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                if (!transaction) return;
+
+                // This logic is preserved from the deleted `prepareTransactionForReview`
+                // to allow debug screens to jump directly to a pre-populated review state
+                // without running the full simulation.
+                const isFailureCase = transaction.id === '1';
+                const fileReviewStates = new Map<string, { status: FileReviewStatus; error?: string }>();
+                (transaction.files || []).forEach((file, index) => {
+                    if (isFailureCase) {
+                        const isFailedFile = index > 0;
+                        const status = isFailedFile ? 'FAILED' : 'APPROVED';
+                        const error = isFailedFile ? (index === 1 ? 'Hunk #1 failed to apply' : 'Context mismatch at line 92') : undefined;
+                        fileReviewStates.set(file.id, { status, error });
+                    } else {
+                        fileReviewStates.set(file.id, { status: 'APPROVED' });
+                    }
+                });
+                const patchStatus = isFailureCase ? 'PARTIAL_FAILURE' : 'SUCCESS';
+                useViewStore.getState().actions.setSelectedTransactionId(transaction.id);
+                set({
+                    patchStatus,
+                    fileReviewStates,
+                    processingStartTime: null,
+                    selectedItemIndex: 0,
+                    bodyView: initialState?.bodyView ?? REVIEW_BODY_VIEWS.NONE,
+                    scriptErrorIndex: 0,
+                    applySteps: JSON.parse(JSON.stringify(INITIAL_APPLY_STEPS)),
+                    selectedBulkRepairOptionIndex: 0,
+                    selectedBulkInstructOptionIndex: 0,
+                    ...initialState,
+                });
+            },
+            setSelectedItemIndex: (index) => set({ selectedItemIndex: index }),
+            toggleBodyView: (view) => set(state => {
+                const transactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                const files = tx?.files || [];
+                if (view === 'diff' && state.selectedItemIndex >= files.length) return {};
+                return {
+                    bodyView: state.bodyView === view ? REVIEW_BODY_VIEWS.NONE : view,
+                };
+            }),
+            setBodyView: (view) => set({ bodyView: view }),
+            approve: () => {
+                const { selectedTransactionId } = useViewStore.getState();
+                if (selectedTransactionId) {
+                    useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'APPLIED');
+                    useAppStore.getState().actions.showDashboardScreen();
+                }
+            },
+            rejectTransaction: () => {
+                const { selectedTransactionId } = useViewStore.getState();
+                if (selectedTransactionId) {
+                    useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'REJECTED');
+                    useAppStore.getState().actions.showDashboardScreen();
+                }
+            },
+            startProcessing: async (transactionId) => {
+                const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                if (!transaction) return;
+
+                const { showReviewProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
+                const { updateApplyStep, addApplySubstep, updateApplySubstep } = get().actions;
+                const { updateTransaction } = useTransactionStore.getState().actions;
+
+                useViewStore.getState().actions.setSelectedTransactionId(transaction.id);
+                set({
+                    applySteps: JSON.parse(JSON.stringify(INITIAL_APPLY_STEPS)),
+                    processingStartTime: Date.now(),
+                    isCancelling: false,
+                    isSkipping: false,
+                    fileReviewStates: new Map(), // Clear previous states
+                });
+
+                showReviewProcessingScreen();
+                const simulationGenerator = ReviewService.startPatchApplicationProcess(transactionId);
+                let simulationResult: SimulationResult;
+
+                // Manually iterate to get the return value from the async generator
+                const iterator = simulationGenerator[Symbol.asyncIterator]();
+                while (true) {
+                    const { value, done } = await iterator.next();
+                    if (done) {
+                        simulationResult = value as SimulationResult;
+                        break;
+                    }
+                    const update = value;
+                    if (update.type === 'UPDATE_STEP') {
+                        updateApplyStep(update.payload.id, update.payload.status, update.payload.details);
+                    } else if (update.type === 'ADD_SUBSTEP') {
+                        addApplySubstep(update.payload.parentId, update.payload.substep);
+                    } else if (update.type === 'UPDATE_SUBSTEP') {
+                        updateApplySubstep(update.payload.parentId, update.payload.substepId, update.payload.status, update.payload.title);
+                    }
+                }
+
+                // await sleep(1000); // UI delay removed for now
+                set({
+                    processingStartTime: null,
+                    fileReviewStates: simulationResult.fileReviewStates,
+                    patchStatus: simulationResult.patchStatus,
+                });
+                if (simulationResult.scriptResults) {
+                    updateTransaction(transactionId, { scripts: simulationResult.scriptResults });
+                }
+                showReviewScreen();
+            },
+            tryRepairFile: (fileId) => {
+                const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+                const { fileReviewStates } = get();
+                if (!selectedTransactionId) return;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                const file = tx?.files?.find(f => f.id === fileId);
+                if (!file) return;
+
+                const { status, error } = fileReviewStates.get(file.id) || {};
+                if (status !== 'FAILED') return;
+                
+                ReviewService.tryRepairFile(file, error);
+                get().actions.updateFileReviewStatus(file.id, 'AWAITING');
+            },
+            tryInstruct: (fileId) => {
+                const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+                const { fileReviewStates } = get();
+                if (!selectedTransactionId) return;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                const file = tx?.files?.find(f => f.id === fileId);
+                if (!tx || !file) return;
+
+                const { status } = fileReviewStates.get(file.id) || {};
+                if (status !== 'REJECTED') return;
+                
+                ReviewService.tryInstructFile(file, tx);
+                get().actions.updateFileReviewStatus(file.id, 'AWAITING', undefined, 'Instruction prompt copied!');
+            },
+            showBulkInstruct: () => get().actions.setBodyView('bulk_instruct'),
+            cancelProcessing: () => set({ isCancelling: true }),
+            startAiAutoFix: async () => {
+                const { selectedTransactionId } = useViewStore.getState();
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                if (!tx || !tx.files) return;
+
+                const failedFiles = tx.files.filter(f => get().fileReviewStates.get(f.id)?.status === 'FAILED');
+                if (failedFiles.length === 0) return;
+
+                const { showAiProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
+                const { updateAiProcessingStep, addAiProcessingSubstep, updateAiProcessingSubstep } = get().actions;
+
+                set({
+                    bodyView: REVIEW_BODY_VIEWS.NONE,
+                    aiProcessingSteps: JSON.parse(JSON.stringify(INITIAL_AI_PROCESSING_STEPS)),
+                    aiProcessingStartTime: Date.now(),
+                });
+
+                showAiProcessingScreen();
+
+                const autoFixGenerator = AiService.runAutoFix(failedFiles, tx);
+
+                const iterator = autoFixGenerator[Symbol.asyncIterator]();
+                while (true) {
+                    const { value, done } = await iterator.next();
+                    if (done) {
+                        break;
+                    }
+                    const update = value;
+                    if (update.type === 'UPDATE_STEP') {
+                        updateAiProcessingStep(update.payload.id, update.payload.status, update.payload.details);
+                    } else if (update.type === 'ADD_SUBSTEP') {
+                        addAiProcessingSubstep(update.payload.parentId, update.payload.substep);
+                    } else if (update.type === 'UPDATE_SUBSTEP') {
+                        updateAiProcessingSubstep(update.payload.parentId, update.payload.substepId, update.payload.status, update.payload.title);
+                    }
+                }
+
+                await sleep(1500); // Give user time to see final state
+                set({ aiProcessingStartTime: null });
+                showReviewScreen();
+            },
+            skipCurrentStep: () => set({ isSkipping: true }),
+            resetSkip: () => set({ isSkipping: false }),
+            executeBulkInstructOption: async (option) => {
+                const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                if (!tx?.files) return;
+
+                const rejectedFiles = tx.files.filter(
+                    f => get().fileReviewStates.get(f.id)?.status === 'REJECTED',
+                );
+                if (rejectedFiles.length === 0) {
+                    set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                    return;
+                }
+
+                switch (option) {
+                    case 1:
+                        ReviewService.generateBulkInstructPrompt(rejectedFiles, tx);
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        break;
+                    case 2:
+                        get().actions.setBodyView('confirm_handoff');
+                        break;
+                    case 3:
+                        rejectedFiles.forEach(file => {
+                            get().actions.updateFileReviewStatus(file.id, 'APPROVED');
+                        });
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        break;
+                    case 5:
+                        get().actions.startAiAutoFix();
+                        break;
+                    default:
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                }
+            },
+
+            showBulkRepair: () => get().actions.toggleBodyView('bulk_repair'),
+            executeBulkRepairOption: async (option) => {
+                const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+                if (!tx?.files) return;
+
+                const failedFiles = tx.files.filter(
+                    f => get().fileReviewStates.get(f.id)?.status === 'FAILED',
+                );
+                if (failedFiles.length === 0) {
+                    set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                    return;
+                }
+
+                switch (option) {
+                    case 1:
+                        ReviewService.generateBulkRepairPrompt(failedFiles);
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        break;
+                    case 2: {
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        failedFiles.forEach(f => get().actions.updateFileReviewStatus(f.id, 'RE_APPLYING'));
+                        const results = await ReviewService.runBulkReapply(failedFiles);
+                        results.forEach((result: { id: string; status: FileReviewStatus; error?: string }) => {
+                            get().actions.updateFileReviewStatus(
+                                result.id, result.status, result.error,
+                            );
+                        });
+                        break;
+                    }
+                    case 3:
+                        get().actions.setBodyView('confirm_handoff');
+                        break;
+                    case 4:
+                        failedFiles.forEach(file => {
+                            get().actions.updateFileReviewStatus(file.id, 'REJECTED');
+                        });
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                        break;
+                    case 5: // AI Auto-repair
+                        get().actions.startAiAutoFix();
+                        break;
+                    default:
+                        set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+                }
+            },
+            confirmHandoff: () => {
+                const transactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                if (!tx?.files) return;
+                const { fileReviewStates } = get();
+                ReviewService.generateHandoffPrompt(tx, fileReviewStates);
+                ReviewService.performHandoff(tx.hash);
+            },
+            navigateScriptErrorUp: () => set(state => ({ scriptErrorIndex: Math.max(0, state.scriptErrorIndex - 1) })),
+            navigateScriptErrorDown: () => set(state => {
+                const transactionId = useViewStore.getState().selectedTransactionId;
+                const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+                if (!tx?.scripts || !tx?.files) return {};
+                const selectedScript = tx.scripts[state.selectedItemIndex - tx.files.length];
+                if (selectedScript?.output) {
+                    const errorLines = selectedScript.output
+                        .split('\n')
+                        .filter(line => line.includes('Error') || line.includes('Warning'));
+                    return { scriptErrorIndex: Math.min(errorLines.length - 1, state.scriptErrorIndex + 1) };
+                }
+                return {};
+            }),
+            updateApplyStep: (id, status, details) => {
+                set(state => {
+                    const newSteps = state.applySteps.map(s => {
+                        if (s.id === id) {
+                            const newStep: ApplyStep = { ...s, status };
+                            if (status === 'active') {
+                                newStep.startTime = Date.now();
+                            } else if ((status === 'done' || status === 'failed' || status === 'skipped') && s.startTime) {
+                                newStep.duration = (Date.now() - s.startTime) / 1000;
+                            }
+                            if (details !== undefined) newStep.details = details;
+                            return newStep;
+                        }
+                        return s;
+                    });
+                    return { applySteps: newSteps };
+                });
+            },
+            updateApplySubstep: (parentId, substepId, status, title) => {
+                set(state => ({
+                    applySteps: state.applySteps.map(s => {
+                        if (s.id === parentId && s.substeps) {
+                            const newSubsteps = s.substeps.map(sub => {
+                                if (sub.id === substepId) {
+                                    const newSub: ApplyStep = { ...sub, status };
+                                    if (status === 'active') {
+                                        newSub.startTime = Date.now();
+                                    } else if ((status === 'done' || status === 'failed') && sub.startTime) {
+                                        newSub.duration = (Date.now() - sub.startTime) / 1000;
+                                    }
+                                    if (title) newSub.title = title;
+                                    return newSub;
+                                }
+                                return sub;
+                            });
+                            return { ...s, substeps: newSubsteps };
+                        }
+                        return s;
+                    }),
+                }));
+            },
+            addApplySubstep: (parentId, substep) => {
+                set(state => ({
+                    applySteps: state.applySteps.map(s => {
+                        if (s.id === parentId) {
+                            const newSubsteps = [...(s.substeps || []), substep as ApplyStep];
+                            return { ...s, substeps: newSubsteps };
+                        }
+                        return s;
+                    }),
+                }));
+            },
+            updateAiProcessingStep: (id, status, details) => {
+                set(state => {
+                    const newSteps = state.aiProcessingSteps.map(s => {
+                        if (s.id === id) {
+                            const newStep: ApplyStep = { ...s, status };
+                            if (status === 'active') {
+                                newStep.startTime = Date.now();
+                            } else if ((status === 'done' || status === 'failed' || status === 'skipped') && s.startTime) {
+                                newStep.duration = (Date.now() - s.startTime) / 1000;
+                            }
+                            if (details !== undefined) newStep.details = details;
+                            return newStep;
+                        }
+                        return s;
+                    });
+                    return { aiProcessingSteps: newSteps };
+                });
+            },
+            updateAiProcessingSubstep: (parentId, substepId, status, title) => {
+                set(state => ({
+                    aiProcessingSteps: state.aiProcessingSteps.map(s => {
+                        if (s.id === parentId && s.substeps) {
+                            const newSubsteps = s.substeps.map(sub => {
+                                if (sub.id === substepId) {
+                                    const newSub: ApplyStep = { ...sub, status };
+                                    if (status === 'active') {
+                                        newSub.startTime = Date.now();
+                                    } else if ((status === 'done' || status === 'failed') && sub.startTime) {
+                                        newSub.duration = (Date.now() - sub.startTime) / 1000;
+                                    }
+                                    if (title) newSub.title = title;
+                                    return newSub;
+                                }
+                                return sub;
+                            });
+                            return { ...s, substeps: newSubsteps };
+                        }
+                        return s;
+                    }),
+                }));
+            },
+            addAiProcessingSubstep: (parentId, substep) => {
+                set(state => ({
+                    aiProcessingSteps: state.aiProcessingSteps.map(s => {
+                        if (s.id === parentId) {
+                            const newSubsteps = [...(s.substeps || []), substep as ApplyStep];
+                            return { ...s, substeps: newSubsteps };
+                        }
+                        return s;
+                    }),
+                }));
+            },
+            updateFileReviewStatus: (fileId, status, error, details) => {
+                set(state => {
+                    const newStates = new Map(state.fileReviewStates);
+                    newStates.set(fileId, { status, error, details });
+                    return { fileReviewStates: newStates };
+                });
+            },
+            toggleFileApproval: (fileId) => {
+                set(state => {
+                    const newStates = new Map(state.fileReviewStates);
+                    const current = newStates.get(fileId);
+                    if (current) {
+                        const newStatus: FileReviewStatus = current.status === 'APPROVED' ? 'REJECTED' : 'APPROVED';
+                        newStates.set(fileId, { status: newStatus, error: undefined, details: undefined });
+                    }
+                    return { fileReviewStates: newStates };
+                });
+            },
+            rejectAllFiles: () => {
+                set(state => {
+                    const newStates = new Map(state.fileReviewStates);
+                    for (const [fileId, reviewState] of newStates.entries()) {
+                        if (reviewState.status === 'APPROVED') {
+                            newStates.set(fileId, { status: 'REJECTED', error: undefined, details: undefined });
+                        }
+                    }
+                    return { fileReviewStates: newStates };
+                });
+            },
+            navigateBulkRepairUp: () => set(state => ({
+                selectedBulkRepairOptionIndex: (state.selectedBulkRepairOptionIndex - 1 + BULK_REPAIR_OPTIONS.length) % BULK_REPAIR_OPTIONS.length,
+            })),
+            navigateBulkRepairDown: () => set(state => ({
+                selectedBulkRepairOptionIndex: (state.selectedBulkRepairOptionIndex + 1) % BULK_REPAIR_OPTIONS.length,
+            })),
+            navigateBulkInstructUp: () => set(state => ({
+                selectedBulkInstructOptionIndex: (state.selectedBulkInstructOptionIndex - 1 + BULK_INSTRUCT_OPTIONS.length) % BULK_INSTRUCT_OPTIONS.length,
+            })),
+            navigateBulkInstructDown: () => set(state => ({
+                selectedBulkInstructOptionIndex: (state.selectedBulkInstructOptionIndex + 1) % BULK_INSTRUCT_OPTIONS.length,
+            })),
+        },
+    }));
+  src/services/patch.service.ts: >-
+    import type { Transaction, ScriptResult } from '../types/domain.types';
+
+    import type { ApplyUpdate, SimulationResult } from '../stores/review.store';
+
+    import { FileSystemService } from './fs.service';
+
+    import { applyOperations as applyOperationsCore, calculateLineChanges as
+    calculateLineChangesCore, type FileSnapshot, type StateFile } from
+    'relaycode-core';
+
+    import { useReviewStore } from '../stores/review.store';
+
+    import { ShellService } from './shell.service';
+
+    import { getErrorMessage } from '../utils/errors';
+
+    import { LoggerService } from './logger.service';
+
+    import { PersistenceService } from './persistence.service';
+
+
+    export async function* applyPatch(
+        transaction: Transaction,
+    ): AsyncGenerator<ApplyUpdate, SimulationResult> {
+        const { operations = [], hash: uuid, message, prompt, reasoning } = transaction;
+        const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
+            if (op.type === 'rename') {
+                acc.push(op.from, op.to);
+            } else {
+                acc.push(op.path);
+            }
+            return acc.filter((v, i, a) => a.indexOf(v) === i); // unique paths
+        }, []);
+
+        let snapshot: FileSnapshot = {};
+        const scriptResults: ScriptResult[] = [];
+        
+        try {
+            // 1. Take Snapshot
+            yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'active' } };
+            snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
+            
+            const stateFile: StateFile = {
+                uuid,
+                projectId: 'relaycode-tui-project', // TODO: Get from config
+                createdAt: new Date().toISOString(),
+                approved: false,
+                gitCommitMsg: message,
+                promptSummary: prompt,
+                reasoning: reasoning?.split('\n') ?? [],
+                operations,
+                snapshot,
+            };
+            await PersistenceService.writePendingState(stateFile);
+
+            yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'done' } };
+            if (useReviewStore.getState().isCancelling) {
+                return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates: new Map() };
+            }
+
+            // 2. Apply in-memory
+            yield { type: 'UPDATE_STEP', payload: { id: 'memory', status: 'active' } };
+            const originalFiles = new Map<string, string | null>();
+            affectedFilePaths.forEach(p => originalFiles.set(p, snapshot[p] ?? null));
+
+            const result = await applyOperationsCore(operations, originalFiles);
+
+            if (!result.success) {
+                throw new Error(`In-memory patch failed: ${result.error}`);
+            }
+            const { newFileStates } = result;
+
+            // Add substeps for UI
+            for (const op of operations) {
+                const opPath = op.type === 'rename' ? op.to : op.path;
+                yield { type: 'ADD_SUBSTEP', payload: { parentId: 'memory', substep: { id: opPath, title: `Applying to ${opPath}`, status: 'pending' } } };
+            }
+
+            // Mark substeps as done and calculate line changes
+            for (const op of operations) {
+                const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
+                const opPath = op.type === 'rename' ? op.to : op.path;
+                let title = '';
+                switch (op.type) {
+                    case 'write': title = `write: ${op.path} (+${stats.added}/-${stats.removed})`; break;
+                    case 'delete': title = `delete: ${op.path}`; break;
+                    case 'rename': title = `rename: ${op.from} -> ${op.to}`; break;
+                }
+                yield { type: 'UPDATE_SUBSTEP', payload: { parentId: 'memory', substepId: opPath, status: 'done', title } };
+            }
+            yield { type: 'UPDATE_STEP', payload: { id: 'memory', status: 'done' } };
+            if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
+
+            // 3. Write to Disk
+            yield { type: 'UPDATE_STEP', payload: { id: 'disk', status: 'active' } };
+            await FileSystemService.applyFileSystemChanges(operations, originalFiles, newFileStates);
+            yield { type: 'UPDATE_STEP', payload: { id: 'disk', status: 'done' } };
+            if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
+
+            // 4. Post-command
+            const postCommand = ''; // TODO: Get from config
+            if (postCommand) {
+                yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'active' } };
+
+                if (useReviewStore.getState().isSkipping) {
+                    yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'skipped', details: 'Skipped by user' } };
+                    useReviewStore.getState().actions.resetSkip();
+                } else {
+                    const startTime = Date.now();
+                    const postResult = await ShellService.executeShellCommand(postCommand);
+                    const duration = (Date.now() - startTime) / 1000;
+                    scriptResults.push({ command: postCommand, success: postResult.exitCode === 0, duration, summary: postResult.exitCode === 0 ? 'Success' : `Failed (code ${postResult.exitCode})`, output: `${postResult.stdout}\n${postResult.stderr}`.trim() });
+
+                    if (postResult.exitCode !== 0) {
+                        throw new Error(`Post-command failed with exit code ${postResult.exitCode}. Stderr: ${postResult.stderr}`);
+                    }
+                    yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'done' } };
+                }
+            } else {
+                yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'done', details: 'No command configured' } };
+            }
+            if (useReviewStore.getState().isCancelling) throw new Error('Operation cancelled by user');
+
+            // 5. Linter
+            const linterCommand = ''; // TODO: Get from config
+            if (linterCommand) {
+                yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'active' } };
+                const startTime = Date.now();
+                const errorCount = await ShellService.getErrorCount(linterCommand);
+                const duration = (Date.now() - startTime) / 1000;
+                scriptResults.push({ command: linterCommand, success: errorCount === 0, duration, summary: `${errorCount} error(s) found`, output: `Linter found ${errorCount} problems.` });
+                yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: `${errorCount} error(s) found` } };
+            } else {
+                yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: 'No command configured' } };
+            }
+
+            const fileReviewStates = new Map();
+            transaction.files?.forEach(file => {
+                fileReviewStates.set(file.id, { status: 'APPROVED' });
+            });
+
+            await PersistenceService.commitState(uuid);
+
+            return { patchStatus: 'SUCCESS', fileReviewStates, scriptResults };
+
+        } catch (error) {
+            const errorMessage = getErrorMessage(error);
+            LoggerService.error(`Patch application failed: ${errorMessage}`);
+            
+            await PersistenceService.deletePendingState(transaction.hash);
+            // Rollback filesystem changes
+            if (Object.keys(snapshot).length > 0) {
+                await FileSystemService.restoreSnapshot(snapshot);
+            }
+
+            // Update UI state to reflect failure
+            const steps = useReviewStore.getState().applySteps;
+            const activeStep = steps.find(s => s.status === 'active');
+            if (activeStep) {
+                yield { type: 'UPDATE_STEP', payload: { id: activeStep.id, status: 'failed', details: errorMessage } };
+                const activeIndex = steps.findIndex(s => s.id === activeStep.id);
+                for (let i = activeIndex + 1; i < steps.length; i++) {
+                    const step = steps[i];
+                    if (step) {
+                        yield { type: 'UPDATE_STEP', payload: { id: step.id, status: 'skipped', details: 'Skipped due to previous failure' } };
+                    }
+                }
+            }
+            
+            const fileReviewStates = new Map();
+            transaction.files?.forEach(file => {
+                 fileReviewStates.set(file.id, { status: 'FAILED', error: 'Patch application process failed' });
+            });
+
+            return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates, scriptResults: [] };
+        }
+    }
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 15

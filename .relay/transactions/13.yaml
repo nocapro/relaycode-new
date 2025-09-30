@@ -1,0 +1,689 @@
+uuid: 4899583b-e069-4e5a-8bfe-308381dd006f
+projectId: relaycode-new
+createdAt: '2025-09-30T00:54:29.887Z'
+gitCommitMsg: >-
+  feat(backend): establish config and persistence foundations
+
+  Implements Part 1 of the backend refactoring plan.
+
+  - Adds `zod` for robust configuration validation. - Creates a new
+  `ConfigService` to find, load, and parse `relay.config.json`, adapting logic
+  from `relaycode.old`. - Introduces a `useConfigStore` (Zustand) to provide
+  application-wide access to configuration. - Updates `PersistenceService` with
+  `hasBeenProcessed` and `readStateFile` functions to prevent duplicate
+  transactions and allow single record fetching. - Integrates config loading
+  into the application's startup sequence.
+promptSummary: Execute Part 1 of the master plan to refactor the TUI backend.
+reasoning:
+  - >-
+    This is the first part of the plan to make the application's backend
+    production-ready. In this step, I'm establishing the foundational services
+    for configuration management and data persistence, which are critical for
+    all subsequent real logic.
+  - '### Part 1, Step 1: Create Configuration Service and Store'
+  - >-
+    First, I'm adding `zod` as a dependency for robust configuration validation,
+    a best practice learned from the old codebase.
+  - >-
+    Next, I'll replace the static `Config` interface with a `zod` schema. This
+    provides runtime validation and default values, making the configuration
+    system more resilient. The `Config` type is now inferred from the schema,
+    ensuring type safety.
+  - >-
+    I'm creating a new `ConfigService` to encapsulate the logic for finding and
+    loading the `relay.config.json` file. This logic is adapted directly from
+    the battle-tested `relaycode.old` implementation.
+  - >-
+    To make the configuration accessible throughout the application without
+    redundant file reads, I'm creating a new Zustand store.
+  - >-
+    Finally, I'll update the application's entry point to initialize the config
+    store on startup.
+  - '### Part 1, Step 2: Solidify Persistence Service'
+  - >-
+    To enhance the persistence layer, I'm adding two critical functions ported
+    from `relaycode.old/src/core/state.ts`. `hasBeenProcessed` prevents
+    re-applying a transaction that has already been committed or undone, and
+    `readStateFile` allows fetching a single transaction's data.
+  - '### Part 1, Step 3: Align Transaction Service with Real Data'
+  - >-
+    No file changes were required for this step. I have reviewed
+    `TransactionService` and confirmed that its data mapping from the
+    persistence layer (`StateFile`) to the UI's domain model (`Transaction`) is
+    accurate and handles different statuses correctly, which is crucial for
+    displaying transaction history properly. This completes the foundational
+    work for the backend refactor.
+operations:
+  - type: write
+    path: package.json
+    content: |
+      <<<<<<< SEARCH
+          "relaycode-core": "0.1.3",
+          "zustand": "^4.5.7"
+      =======
+          "relaycode-core": "0.1.3",
+          "zod": "^3.23.8",
+          "zustand": "^4.5.7"
+      >>>>>>> REPLACE
+    patchStrategy: search-replace
+  - type: write
+    path: src/types/config.types.ts
+    content: |-
+      import { z } from 'zod';
+
+      const GitBranchSchema = z.object({
+          enabled: z.boolean().default(false),
+          pattern: z.string().default('relay/{short_prompt}'),
+      });
+
+      const GitConfigSchema = z.object({
+          autoCommit: z.boolean().default(true),
+          autoGitBranch: GitBranchSchema.default({}),
+      });
+
+      const LinterConfigSchema = z.object({
+          command: z.string().default(''),
+          maxErrors: z.number().default(0),
+      });
+
+      const PatchScriptsSchema = z.object({
+          pre: z.string().default(''),
+          post: z.string().default(''),
+      });
+
+      const PatchConfigSchema = z.object({
+          minFileChanges: z.number().default(0),
+          maxFileChanges: z.number().nullable().default(10),
+          linter: LinterConfigSchema.default({}),
+          scripts: PatchScriptsSchema.default({}),
+          autoApprove: z.boolean().default(false),
+      });
+
+      const WatcherConfigSchema = z.object({
+          preferredStrategy: z.enum(['auto', 'replace', 'standard-diff', 'search-replace']).default('auto'),
+      });
+
+      export const ConfigSchema = z.object({
+          projectId: z.string(),
+          watcher: WatcherConfigSchema.default({}),
+          git: GitConfigSchema.default({}),
+          patch: PatchConfigSchema.default({}),
+      });
+
+      export type Config = z.infer<typeof ConfigSchema>;
+    patchStrategy: replace
+  - type: write
+    path: src/services/config.service.ts
+    content: >-
+      import { z } from 'zod';
+
+      import path from 'path';
+
+      import { promises as fs } from 'fs';
+
+      import type { Config } from '../types/config.types';
+
+      import { ConfigSchema } from '../types/config.types';
+
+      import { LoggerService } from './logger.service';
+
+
+      const CONFIG_FILE_NAMES = ['relay.config.json', '.relayrc.json',
+      'relay.json'];
+
+
+      const isEnoentError = (error: unknown): error is NodeJS.ErrnoException =>
+      {
+        return (error as NodeJS.ErrnoException).code === 'ENOENT';
+      };
+
+
+      export const findConfigPath = async (cwd: string = process.cwd()):
+      Promise<string | null> => {
+        for (const fileName of CONFIG_FILE_NAMES) {
+          const configPath = path.join(cwd, fileName);
+          try {
+            await fs.access(configPath);
+            return configPath;
+          } catch (error) {
+            if (!isEnoentError(error)) {
+              // ignore other errors for now to keep searching
+            }
+          }
+        }
+        return null;
+      };
+
+
+      export const loadConfig = async (cwd: string = process.cwd()):
+      Promise<Config | null> => {
+        const configPath = await findConfigPath(cwd);
+        if (!configPath) {
+          return null;
+        }
+        try {
+          const stats = await fs.stat(configPath);
+          if (stats.isDirectory()) {
+            return null; // Path is a directory, not a file
+          }
+          const fileContent = await fs.readFile(configPath, 'utf-8');
+          const configJson = JSON.parse(fileContent);
+          return ConfigSchema.parse(configJson);
+        } catch (error) {
+          if (isEnoentError(error)) {
+            return null;
+          }
+          if (error instanceof z.ZodError) {
+            LoggerService.error(`Invalid configuration in ${path.basename(configPath)}: ${error.message}`);
+            throw new Error(`Invalid configuration in ${path.basename(configPath)}: ${error.message}`);
+          }
+          throw error;
+        }
+      };
+
+
+      export const getProjectId = async (cwd: string = process.cwd()):
+      Promise<string> => {
+          try {
+            const pkgJsonPath = path.join(cwd, 'package.json');
+            const stats = await fs.stat(pkgJsonPath);
+            if (stats.isDirectory()) {
+              throw new Error('Path is a directory, not a file');
+            }
+            const fileContent = await fs.readFile(pkgJsonPath, 'utf-8');
+            const pkgJson = JSON.parse(fileContent);
+            if (pkgJson.name && typeof pkgJson.name === 'string') {
+              return pkgJson.name;
+            }
+          } catch (e) {
+            // Ignore if package.json doesn't exist or is invalid
+          }
+          return path.basename(cwd);
+      };
+
+
+      /**
+       * Provides a default configuration object, deriving the projectId from the environment.
+       * This is useful for initialization or as a fallback.
+       * @param cwd The current working directory.
+       * @returns A promise that resolves to a default Config object.
+       */
+      export const getDefaultConfig = async (cwd: string = process.cwd()):
+      Promise<Config> => {
+          const projectId = await getProjectId(cwd);
+          // Use parse to apply defaults from the schema
+          return ConfigSchema.parse({ projectId });
+      };
+
+
+
+      export const ConfigService = {
+        findConfigPath,
+        loadConfig,
+        getDefaultConfig,
+        getProjectId,
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/stores/config.store.ts
+    content: |-
+      import { create } from 'zustand';
+      import type { Config } from '../types/config.types';
+      import { ConfigService } from '../services/config.service';
+
+      interface ConfigState {
+          config: Config | null;
+          isInitialized: boolean;
+          actions: {
+              initializeConfig: (cwd?: string) => Promise<void>;
+          };
+      }
+
+      export const useConfigStore = create<ConfigState>((set) => ({
+          config: null,
+          isInitialized: false,
+          actions: {
+              initializeConfig: async (cwd: string = process.cwd()) => {
+                  const loadedConfig = await ConfigService.loadConfig(cwd);
+                  if (loadedConfig) {
+                      set({ config: loadedConfig, isInitialized: true });
+                  } else {
+                      // In a real app, we might want to handle this more gracefully,
+                      // perhaps by setting a default config or an "isError" state.
+                      // For now, we'll assume a config might not exist if `init` hasn't run.
+                      set({ config: null, isInitialized: true });
+                  }
+              },
+          },
+      }));
+    patchStrategy: replace
+  - type: write
+    path: index.tsx
+    content: |+
+      --- index.tsx
+      +++ index.tsx
+      @@ -7,9 +7,11 @@
+       import { useTransactionStore } from './src/stores/transaction.store';
+       import { useCommitStore } from './src/stores/commit.store';
+       import { useNotificationStore } from './src/stores/notification.store';
+      +import { useConfigStore } from './src/stores/config.store';
+       
+       const main = async () => {
+           // Initialize stores
+      +    await useConfigStore.getState().actions.initializeConfig();
+           await useTransactionStore.getState().actions.loadTransactions();
+           const args = process.argv.slice(2);
+       
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/persistence.service.ts
+    content: >
+      --- src/services/persistence.service.ts
+
+      +++ src/services/persistence.service.ts
+
+      @@ -107,6 +107,13 @@
+         }
+       };
+       
+      +const hasBeenProcessed = async (uuid: string, cwd: string =
+      process.cwd()): Promise<boolean> => {
+
+      +  const db = getDb(cwd);
+
+      +  const record = await db.query().from('transactions').where({ uuid
+      }).first();
+
+      +  // 'committed' and 'undone' transactions are considered final.
+
+      +  return !!record && (record.status === 'committed' || record.status ===
+      'undone');
+
+      +};
+
+      +
+       const deletePendingState = async (uuid: string, cwd: string = process.cwd()): Promise<void> => {
+         if (!uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(uuid)) {
+           LoggerService.error(`Fatal: Invalid UUID provided for deletePendingState: ${uuid}`);
+      @@ -119,6 +126,12 @@
+           LoggerService.debug(`Could not find pending transaction with uuid ${uuid} to mark as undone.`);
+         }
+       };
+      +
+
+      +const readStateFile = async (uuid: string, cwd: string = process.cwd()):
+      Promise<StateFile | null> => {
+
+      +  const db = getDb(cwd);
+
+      +  const record = await db.query().from('transactions').where({ uuid,
+      status: 'committed' }).first();
+
+      +  return record ? toStateFile(record) : null;
+
+      +};
+       
+       const readAllStateFiles = async (cwd: string = process.cwd()): Promise<StateFile[]> => {
+           const stateDir = getStateDirectory(cwd);
+      @@ -141,5 +154,7 @@
+           writePendingState,
+           commitState,
+           deletePendingState,
+      +    hasBeenProcessed,
+           readAllStateFiles,
+      +    readStateFile,
+       };
+    patchStrategy: standard-diff
+snapshot:
+  src/services/config.service.ts: null
+  src/stores/config.store.ts: null
+  package.json: |
+    {
+      "name": "relaycode-tui",
+      "module": "index.tsx",
+      "type": "module",
+      "private": true,
+      "scripts": {
+        "start": "bun run index.tsx",
+        "dev": "bun run --watch index.tsx",
+        "debug-screen": "bun run index.tsx debug-screen",
+        "lint": "eslint .",
+        "lint:fix": "eslint . --fix"
+      },
+      "dependencies": {
+        "apply-multi-diff": "0.1.2",
+        "clipboardy": "^4.0.0",
+        "ink": "^6.3.1",
+        "ink-select-input": "^4.2.2",
+        "ink-spinner": "^5.0.0",
+        "ink-text-input": "^6.0.0",
+        "js-yaml": "^4.1.0",
+        "konro": "0.1.17",
+        "react": "^19.1.1",
+        "relaycode-core": "0.1.3",
+        "zustand": "^4.5.7"
+      },
+      "devDependencies": {
+        "@types/bun": "latest",
+        "@types/js-yaml": "^4.0.9",
+        "@types/node": "^20.19.17",
+        "@types/react": "^18.3.24",
+        "@typescript-eslint/eslint-plugin": "^8.44.0",
+        "@typescript-eslint/parser": "^8.44.0",
+        "eslint": "^9.36.0",
+        "eslint-plugin-react": "^7.37.5",
+        "eslint-plugin-react-hooks": "^5.2.0",
+        "typescript": "^5.9.2"
+      }
+    }
+  src/types/config.types.ts: |-
+    export interface Config {
+        projectId: string;
+        watcher: {
+            preferredStrategy: 'auto' | 'replace' | 'standard-diff' | 'search-replace';
+        };
+        git: {
+            autoCommit: boolean;
+            autoGitBranch: {
+                enabled: boolean;
+                pattern: string;
+            };
+        };
+        patch: {
+            minFileChanges: number;
+            maxFileChanges: number | null;
+            linter: {
+                command: string;
+                maxErrors: number;
+            };
+            scripts: {
+                pre: string;
+                post: string;
+            };
+            autoApprove: boolean;
+        };
+    }
+  index.tsx: |-
+    import { render } from 'ink';
+    import App from './src/App';
+    import { useAppStore } from './src/stores/app.store';
+    import { useViewStore } from './src/stores/view.store';
+    import { useDetailStore } from './src/stores/detail.store';
+    import { useHistoryStore } from './src/stores/history.store';
+    import { useReviewStore } from './src/stores/review.store';
+    import { useTransactionStore } from './src/stores/transaction.store';
+    import { useCommitStore } from './src/stores/commit.store';
+    import { useNotificationStore } from './src/stores/notification.store';
+
+    const main = async () => {
+        // Initialize stores
+        await useTransactionStore.getState().actions.loadTransactions();
+        const args = process.argv.slice(2);
+
+        if (args[0] === 'debug-screen' && args[1]) {
+            const screenName = args[1].replace(/\.tsx$/, '');
+            const { actions: appActions } = useAppStore.getState();
+
+            switch (screenName) {
+                case 'DashboardScreen':
+                    appActions.showDashboardScreen();
+                    break;
+                case 'GitCommitScreen':
+                    useCommitStore.getState().actions.prepareCommitScreen();
+                    appActions.showGitCommitScreen();
+                    break;
+                case 'ReviewProcessingScreen':
+                    useReviewStore.getState().actions.load('1'); // Tx '1' is failure case
+                    useReviewStore.getState().actions.startProcessing('1');
+                    break;
+                case 'ReviewScreen':
+                    useReviewStore.getState().actions.load('1');
+                    appActions.showReviewScreen();
+                    break;
+                case 'TransactionDetailScreen':
+                    useDetailStore.getState().actions.load('3');
+                    appActions.showTransactionDetailScreen();
+                    break;
+                case 'TransactionHistoryScreen':
+                    useHistoryStore.getState().actions.load();
+                    appActions.showTransactionHistoryScreen();
+                    break;
+                case 'InitializationScreen':
+                     appActions.showInitScreen();
+                     break;
+                case 'SplashScreen':
+                     appActions.showSplashScreen();
+                     break;
+                case 'DebugMenu':
+                    appActions.showDashboardScreen();
+                    useViewStore.getState().actions.setActiveOverlay('debug');
+                    break;
+                case 'DebugLogScreen':
+                    appActions.showDashboardScreen();
+                    useViewStore.getState().actions.setActiveOverlay('log');
+                    break;
+                case 'NotificationScreen':
+                    appActions.showDashboardScreen();
+                    useNotificationStore.getState().actions.show({
+                        type: 'success', title: 'DEBUG', message: 'This is a test notification.',
+                    });
+                    break;
+                case 'SettingsScreen':
+                    appActions.showSettingsScreen();
+                    break;
+                case 'AiProcessingScreen':
+                    useReviewStore.getState().actions.load('1'); // load failure case
+                    useReviewStore.getState().actions.startAiAutoFix();
+                    break;
+                default:
+                    process.stderr.write(`Unknown debug screen: ${args[1]}\n`);
+                    process.exit(1);
+            }
+        }
+
+        // Check if we're running in an interactive terminal
+        if (process.stdin.isTTY && process.stdout.isTTY) {
+            // eslint-disable-next-line no-console
+            console.clear();
+            render(<App />);
+        } else {
+            process.stderr.write('Interactive terminal required. Please run in a terminal that supports raw input mode.\n');
+            process.exit(1);
+        }
+    };
+
+    main().catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error('Unhandled error during application startup:', err);
+        process.exit(1);
+    });
+  src/services/persistence.service.ts: >-
+    import { konro } from 'konro';
+
+    import type { FileOperation, FileSnapshot, StateFile } from
+    'relaycode-core';
+
+    import { normalizeGitCommitMsg } from 'relaycode-core';
+
+    import path from 'path';
+
+    import { promises as fs } from 'fs';
+
+    import type { OnDemandDbContext } from 'konro';
+
+    import { LoggerService } from './logger.service';
+
+
+    // --- Konro DB Setup (adapted from relaycode.old/src/core/db.ts) ---
+
+
+    const getStateDirectory = (cwd: string = process.cwd()): string => {
+      return path.join(cwd, '.relay');
+    };
+
+
+    export const relaySchema = konro.createSchema({
+      tables: {
+        transactions: {
+          id: konro.id(),
+          uuid: konro.string({ unique: true }),
+          projectId: konro.string(),
+          createdAt: konro.string(), // store as ISO string
+          linesAdded: konro.number({ optional: true }),
+          linesRemoved: konro.number({ optional: true }),
+          linesDifference: konro.number({ optional: true }),
+          gitCommitMsg: konro.string({ optional: true }),
+          gitCommittedAt: konro.string({ optional: true }),
+          promptSummary: konro.string({ optional: true }),
+          reasoning: konro.object<string[]>(),
+          operations: konro.object<FileOperation[]>(),
+          snapshot: konro.object<FileSnapshot>(),
+          approved: konro.boolean(),
+          status: konro.string(), // 'pending', 'committed', 'undone'
+        },
+      },
+      relations: () => ({}),
+    });
+
+
+    export type RelaySchema = typeof relaySchema;
+
+    type TransactionRecord = RelaySchema['base']['transactions'];
+
+
+    function toStateFile(record: TransactionRecord): StateFile {
+      return record as unknown as StateFile;
+    }
+
+
+    function fromStateFile(stateFile: StateFile): Omit<TransactionRecord, 'id' |
+    'status'> {
+      if (!stateFile.uuid) {
+        throw new Error('StateFile must have a valid UUID');
+      }
+
+      return {
+        ...stateFile,
+        uuid: stateFile.uuid,
+        linesAdded: stateFile.linesAdded ?? null,
+        linesRemoved: stateFile.linesRemoved ?? null,
+        linesDifference: stateFile.linesDifference ?? null,
+        gitCommitMsg: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? null,
+        gitCommittedAt: (stateFile as any).gitCommittedAt ?? null,
+        promptSummary: stateFile.promptSummary ?? null,
+      };
+    }
+
+
+    const dbInstances = new Map<string, OnDemandDbContext<RelaySchema>>();
+
+
+    function getDb(cwd: string = process.cwd()): OnDemandDbContext<RelaySchema>
+    {
+      const resolvedCwd = path.resolve(cwd);
+      const existingInstance = dbInstances.get(resolvedCwd);
+      if (existingInstance) {
+        return existingInstance;
+      }
+
+      const dbDir = getStateDirectory(resolvedCwd);
+
+      const adapter = konro.createFileAdapter({
+        format: 'yaml',
+        perRecord: { dir: path.join(dbDir, 'transactions') },
+        mode: 'on-demand',
+      });
+
+      const db = konro.createDatabase({ schema: relaySchema, adapter });
+      const newInstance = db as OnDemandDbContext<RelaySchema>;
+      dbInstances.set(resolvedCwd, newInstance);
+      return newInstance;
+    }
+
+
+    // --- State Management (adapted from relaycode.old/src/core/state.ts) ---
+
+
+    const sortByDateDesc = (a: { createdAt: string | Date }, b: { createdAt:
+    string | Date }) => {
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    };
+
+
+    const writePendingState = async (state: StateFile, cwd: string =
+    process.cwd()): Promise<void> => {
+      if (!state.uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(state.uuid)) {
+        LoggerService.error(`Fatal: Invalid UUID provided for writePendingState: ${state.uuid}`);
+        throw new Error(`Invalid UUID: ${state.uuid}`);
+      }
+
+      const db = getDb(cwd);
+      await db.delete('transactions').where((r) => r.uuid === state.uuid && r.status === 'pending');
+
+      const data = { ...fromStateFile(state), status: 'pending' };
+      await db.insert('transactions', data as any);
+    };
+
+
+    const commitState = async (uuid: string, cwd: string = process.cwd()):
+    Promise<void> => {
+      const db = getDb(cwd);
+      const updated = await db.update('transactions').set({ status: 'committed' }).where({ uuid, status: 'pending' });
+
+      if (updated.length === 0) {
+        LoggerService.warn(`Could not find pending transaction with uuid ${uuid} to commit.`);
+      }
+    };
+
+
+    const deletePendingState = async (uuid: string, cwd: string =
+    process.cwd()): Promise<void> => {
+      if (!uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(uuid)) {
+        LoggerService.error(`Fatal: Invalid UUID provided for deletePendingState: ${uuid}`);
+        return;
+      }
+
+      const db = getDb(cwd);
+      // On rollback, we mark as 'undone' instead of deleting.
+      const updated = await db.update('transactions').set({ status: 'undone' }).where({ uuid, status: 'pending' });
+      if (updated.length === 0) {
+        LoggerService.debug(`Could not find pending transaction with uuid ${uuid} to mark as undone.`);
+      }
+    };
+
+
+    const readAllStateFiles = async (cwd: string = process.cwd()):
+    Promise<StateFile[]> => {
+        const stateDir = getStateDirectory(cwd);
+        try {
+            await fs.access(stateDir);
+        } catch {
+            return []; // State directory does not exist
+        }
+
+        const db = getDb(cwd);
+        const records = await db.query().from('transactions').where(r => r.status !== 'pending').all();
+
+        if (!records) return [];
+
+        const validResults = records.map(toStateFile);
+        validResults.sort(sortByDateDesc);
+
+        return validResults;
+    };
+
+
+    export const PersistenceService = {
+        writePendingState,
+        commitState,
+        deletePendingState,
+        readAllStateFiles,
+    };
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 13

@@ -1,37 +1,11 @@
 import type { Config } from '../types/config.types';
 
-const getDefaultConfig = (): Omit<Config, 'projectId'> => ({
-    watcher: {
-        preferredStrategy: 'auto',
-    },
-    git: {
-        autoCommit: false,
-        autoGitBranch: {
-            enabled: false,
-            pattern: 'relay/{short_hash}',
-        },
-    },
-    patch: {
-        minFileChanges: 0,
-        maxFileChanges: null,
-        linter: {
-            command: '',
-            maxErrors: 0,
-        },
-        scripts: {
-            pre: '',
-            post: '',
-        },
-        autoApprove: false,
-    },
-});
-
 export const getSystemPrompt = (
   projectId: string,
+  config: Config,
 ): string => {
-  const defaultConfig = getDefaultConfig();
-  const preferredStrategy = defaultConfig.watcher.preferredStrategy;
-  const patchConfig = defaultConfig.patch;
+  const preferredStrategy = config.watcher.preferredStrategy;
+  const patchConfig = config.patch;
 
   const intro = 'You are an expert AI programmer. To modify a file, you MUST use a code block with a specified patch strategy.';
 

@@ -2,6 +2,7 @@ import { useTransactionStore } from '../stores/transaction.store';
 import { useNotificationStore } from '../stores/notification.store';
 import type { ApplyUpdate, SimulationResult } from '../stores/review.store';
 import type { Transaction, FileItem, FileReviewStatus } from '../types/domain.types';
+import type { Config } from '../types/config.types';
 import { applyPatch } from './patch.service';
 
 const generateBulkRepairPrompt = (failedFiles: FileItem[]): string => {
@@ -67,15 +68,10 @@ const performHandoff = (hash: string) => {
     useAppStore.getState().actions.showDashboardScreen();
 };
 
-async function* startPatchApplicationProcess(
-    transactionId: string,
+async function* startPatchApplicationProcess(    transaction: Transaction,
+    config: Config,
 ): AsyncGenerator<ApplyUpdate, SimulationResult> {
-    const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
-    if (!transaction) {
-        return { patchStatus: 'PARTIAL_FAILURE' as const, fileReviewStates: new Map() };
-    }
-    
-    const patchGenerator = applyPatch(transaction);
+    const patchGenerator = applyPatch(transaction, config);
     let result = await patchGenerator.next();
     while (!result.done) {
         yield result.value;

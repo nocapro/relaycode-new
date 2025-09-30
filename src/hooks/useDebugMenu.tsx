@@ -33,11 +33,11 @@ const useDebugMenuActions = () => {
     const menuItems: MenuItem[] = [
         {
             title: 'Simulate Pasting Valid Patch',
-            action: () => ClipboardService.processClipboardContent(true),
+            action: () => ClipboardService.processClipboardContent(),
         },
         {
             title: 'Simulate Pasting Invalid Text',
-            action: () => ClipboardService.processClipboardContent(false),
+            action: () => ClipboardService.processClipboardContent(),
         },
         {
             title: 'View Debug Log',

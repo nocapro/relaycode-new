@@ -1,0 +1,871 @@
+uuid: 44b700ef-5a33-40f4-a0ba-0665cf33b664
+projectId: relaycode-new
+createdAt: '2025-09-30T07:19:33.228Z'
+gitCommitMsg: >-
+  refactor(init): align initialization and prompt services with config store
+
+  Refactors the initialization and prompt generation logic to be dependent on
+  the live project configuration, completing the move to a production-ready
+  backend.
+
+  - `prompt.service.ts`: `getSystemPrompt` now accepts a `Config` object,
+  ensuring the generated prompt accurately reflects project settings like
+  preferred strategy and patch limits.
+
+  - `clipboard.service.ts`: The "copy system prompt" action now reads from the
+  `ConfigStore` to generate a prompt based on the current, loaded configuration.
+
+  - `init.service.ts`: The initialization process now uses `ConfigService` to
+  load the newly created `relay.config.json` for prompt generation. After a
+  successful initialization, it re-initializes the `ConfigStore` to make the new
+  configuration immediately available app-wide.
+promptSummary: >-
+  I have executed Parts 1, 2, and 3 of the master plan to make the TUI backend
+  production-ready. Now, I need to execute Part 4, which involves aligning the
+  initialization process and prompt generation with the new, real configuration
+  services.
+reasoning:
+  - >-
+    This is Part 4 of our refactoring plan. In this step, we will align the
+    application's initialization and prompt generation logic with our new
+    production-ready configuration and prompt services. This ensures that when a
+    new project is initialized, it creates a valid configuration file and
+    generates a system prompt that accurately reflects the project's settings.
+    It also makes the "copy prompt to clipboard" feature robust and aware of the
+    current project configuration.
+  - '### Refactor Prompt Service'
+  - >-
+    First, I'll update `prompt.service.ts` to make the `getSystemPrompt`
+    function dependent on a `Config` object instead of hardcoded defaults. This
+    makes the prompt generation dynamic and tied to the actual project
+    configuration.
+  - '### Update Clipboard Service'
+  - >-
+    Next, I'll modify the `ClipboardService` to use the centralized
+    `ConfigStore`. When the user requests to copy the system prompt, it will now
+    be generated using the currently loaded project configuration, ensuring it's
+    always up-to-date.
+  - '### Update Initialization Service'
+  - >-
+    Finally, I'll update the main `init.service.ts`. The service will now
+    correctly generate the system prompt using the newly created config file. At
+    the end of the process, it will trigger the `ConfigStore` to reload its
+    state, ensuring the rest of the application has immediate access to the new
+    configuration without needing a restart.
+operations:
+  - type: write
+    path: src/services/prompt.service.ts
+    content: |+
+      --- src/services/prompt.service.ts
+      +++ src/services/prompt.service.ts
+      @@ -1,37 +1,11 @@
+       import type { Config } from '../types/config.types';
+       
+      -const getDefaultConfig = (): Omit<Config, 'projectId'> => ({
+      -    watcher: {
+      -        preferredStrategy: 'auto',
+      -    },
+      -    git: {
+      -        autoCommit: false,
+      -        autoGitBranch: {
+      -            enabled: false,
+      -            pattern: 'relay/{short_hash}',
+      -        },
+      -    },
+      -    patch: {
+      -        minFileChanges: 0,
+      -        maxFileChanges: null,
+      -        linter: {
+      -            command: '',
+      -            maxErrors: 0,
+      -        },
+      -        scripts: {
+      -            pre: '',
+      -            post: '',
+      -        },
+      -        autoApprove: false,
+      -    },
+      -});
+      -
+       export const getSystemPrompt = (
+         projectId: string,
+      +  config: Config,
+       ): string => {
+      -  const defaultConfig = getDefaultConfig();
+      -  const preferredStrategy = defaultConfig.watcher.preferredStrategy;
+      -  const patchConfig = defaultConfig.patch;
+      +  const preferredStrategy = config.watcher.preferredStrategy;
+      +  const patchConfig = config.patch;
+       
+         const intro = 'You are an expert AI programmer. To modify a file, you MUST use a code block with a specified patch strategy.';
+       
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/clipboard.service.ts
+    content: >+
+      --- src/services/clipboard.service.ts
+
+      +++ src/services/clipboard.service.ts
+
+      @@ -1,5 +1,6 @@
+       import { useTransactionStore } from '../stores/transaction.store';
+       import { useNotificationStore } from '../stores/notification.store';
+      -import { useInitStore } from '../stores/init.store';
+
+      +import { useConfigStore } from '../stores/config.store';
+       import { useReviewStore } from '../stores/review.store';
+       import { LoggerService } from './logger.service';
+       import clipboardy from 'clipboardy';
+      @@ -9,10 +10,13 @@
+       
+       const copySystemPrompt = async (projectId?: string | null) => {
+           try {
+      -        const id = projectId || useInitStore.getState().projectId;
+
+      +        const { config } = useConfigStore.getState();
+
+      +        if (!config) throw new Error('Configuration not loaded. Cannot
+      generate system prompt.');
+
+      +
+
+      +        const id = projectId || config.projectId;
+               if (!id) throw new Error('Project ID not available to generate system prompt.');
+      -        const prompt = getSystemPrompt(id);
+
+      +        const prompt = getSystemPrompt(id, config);
+               await clipboardy.write(prompt);
+               LoggerService.info('System prompt copied to clipboard.');
+               useNotificationStore.getState().actions.show({
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/init.service.ts
+    content: >+
+      --- src/services/init.service.ts
+
+      +++ src/services/init.service.ts
+
+      @@ -1,9 +1,11 @@
+       import { promises as fs } from 'fs';
+       import path from 'path';
+       import { useInitStore } from '../stores/init.store';
+      +import { useConfigStore } from '../stores/config.store';
+       import { INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS } from '../constants/init.constants';
+       import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME, GITIGNORE_FILE_NAME, GITIGNORE_COMMENT, SYSTEM_PROMPT_FILE_NAME } from '../constants/fs.constants';
+       import { LoggerService } from './logger.service';
+      +import { ConfigService } from './config.service';
+       import { ShellService } from './shell.service';
+       import { getSystemPrompt } from './prompt.service';
+       import { ClipboardService } from './clipboard.service';
+      @@ -172,14 +174,18 @@
+       
+               // Task: Generate system prompt
+               actions.updateConfigureTask('prompt', 'active');
+      -        await delay(300);
+
+      -        const systemPrompt = getSystemPrompt(projectId!);
+
+      -        const systemPromptPath = path.join(CWD, STATE_DIRECTORY_NAME,
+      'prompts', SYSTEM_PROMPT_FILE_NAME);
+
+      -        await fs.writeFile(systemPromptPath, systemPrompt);
+
+      -        LoggerService.info(`Generated system prompt at
+      ${systemPromptPath}`);
+
+      -        actions.updateConfigureTask('prompt', 'done');
+
+      +        await delay(300);        
+
+      +        const configForPrompt = await ConfigService.loadConfig(CWD);
+       
+      +        if (configForPrompt) {
+
+      +            const systemPrompt = getSystemPrompt(projectId!,
+      configForPrompt);
+
+      +            const systemPromptPath = path.join(CWD, STATE_DIRECTORY_NAME,
+      'prompts', SYSTEM_PROMPT_FILE_NAME);
+
+      +            await fs.writeFile(systemPromptPath, systemPrompt);
+
+      +            LoggerService.info(`Generated system prompt at
+      ${systemPromptPath}`);
+
+      +            actions.updateConfigureTask('prompt', 'done');
+
+      +        } else {
+
+      +            LoggerService.error('Failed to load configuration file for
+      prompt generation.');
+
+      +        }
+               // Task: Update .gitignore
+               await delay(150);
+               if (interactiveChoice === 'ignore') {
+      @@ -207,6 +213,7 @@
+               actions.setPhase('FINALIZE');
+               LoggerService.info('Initialization process finalized.');
+               await ClipboardService.copySystemPrompt(projectId);
+      +        await useConfigStore.getState().actions.initializeConfig();
+           }
+       };
+       
+
+    patchStrategy: standard-diff
+snapshot:
+  src/services/clipboard.service.ts: |-
+    import { useTransactionStore } from '../stores/transaction.store';
+    import { useNotificationStore } from '../stores/notification.store';
+    import { useInitStore } from '../stores/init.store';
+    import { useReviewStore } from '../stores/review.store';
+    import { LoggerService } from './logger.service';
+    import clipboardy from 'clipboardy';
+    import { getSystemPrompt } from './prompt.service';
+    import { parseLLMResponse } from 'relaycode-core';
+    import { TransactionService } from './transaction.service';
+    import { getErrorMessage } from '../utils/errors';
+
+    const copySystemPrompt = async (projectId?: string | null) => {
+        try {
+            const id = projectId || useInitStore.getState().projectId;
+            if (!id) throw new Error('Project ID not available to generate system prompt.');
+            const prompt = getSystemPrompt(id);
+            await clipboardy.write(prompt);
+            LoggerService.info('System prompt copied to clipboard.');
+            useNotificationStore.getState().actions.show({
+                type: 'success',
+                title: 'Clipboard Updated',
+                message: 'System prompt has been copied to your clipboard.',
+                duration: 2,
+            });
+        } catch (error) {
+            LoggerService.error(`Failed to copy system prompt to clipboard: ${getErrorMessage(error)}`);
+            useNotificationStore.getState().actions.show({
+                type: 'error',
+                title: 'Clipboard Error',
+                message: 'Could not copy system prompt to clipboard.',
+                duration: 3,
+            });
+        }
+    };
+
+    /**
+     * Processes the clipboard content to find and apply a relaycode patch.
+     */
+    const processClipboardContent = async () => {
+        LoggerService.info('Manual paste detected. Processing clipboard content...');
+
+        try {
+            const clipboardContent = await clipboardy.read();
+            const parsedResponse = parseLLMResponse(clipboardContent);
+
+            if (!parsedResponse) {
+                LoggerService.debug('No valid patch detected in clipboard content.');
+                useNotificationStore.getState().actions.show({
+                    type: 'info',
+                    title: 'Clipboard Ignored',
+                    message: 'Pasted content was not a valid patch.',
+                    duration: 3,
+                });
+                return;
+            }
+
+            if (parsedResponse.ignoredBlocks && parsedResponse.ignoredBlocks.length > 0) {
+                parsedResponse.ignoredBlocks.forEach(block => {
+                    LoggerService.warn(`Ignored block: ${block.reason}`);
+                });
+            }
+
+            if (parsedResponse.operations.length === 0) {
+                LoggerService.warn('Parsed response has no operations to process.');
+                useNotificationStore.getState().actions.show({
+                    type: 'warn',
+                    title: 'Empty Patch',
+                    message: 'The patch has no file operations to apply.',
+                    duration: 3,
+                });
+                return;
+            }
+
+            LoggerService.debug('Valid patch detected in clipboard. Creating transaction.');
+            const newTransaction = await TransactionService.createTransactionFromParsedResponse(parsedResponse);
+
+            // Add to store so it exists for the review process
+            useTransactionStore.getState().actions.addTransaction(newTransaction);
+
+            // Immediately start the review process
+            LoggerService.debug(`Starting apply process for new transaction ${newTransaction.id}`);
+            useReviewStore.getState().actions.startProcessing(newTransaction.id);
+
+            useNotificationStore.getState().actions.show({
+                type: 'info',
+                title: 'Processing Pasted Patch',
+                message: `Applying new transaction "${newTransaction.hash}"...`,
+                duration: 2,
+            });
+        } catch (error) {
+            LoggerService.error(`Failed to process clipboard content: ${getErrorMessage(error)}`);
+            useNotificationStore.getState().actions.show({
+                type: 'error',
+                title: 'Clipboard Error',
+                message: 'Could not process clipboard content.',
+                duration: 3,
+            });
+        }
+    };
+
+    export const ClipboardService = {
+        processClipboardContent,
+        copySystemPrompt,
+    };
+  src/services/prompt.service.ts: >-
+    import type { Config } from '../types/config.types';
+
+
+    const getDefaultConfig = (): Omit<Config, 'projectId'> => ({
+        watcher: {
+            preferredStrategy: 'auto',
+        },
+        git: {
+            autoCommit: false,
+            autoGitBranch: {
+                enabled: false,
+                pattern: 'relay/{short_hash}',
+            },
+        },
+        patch: {
+            minFileChanges: 0,
+            maxFileChanges: null,
+            linter: {
+                command: '',
+                maxErrors: 0,
+            },
+            scripts: {
+                pre: '',
+                post: '',
+            },
+            autoApprove: false,
+        },
+    });
+
+
+    export const getSystemPrompt = (
+      projectId: string,
+    ): string => {
+      const defaultConfig = getDefaultConfig();
+      const preferredStrategy = defaultConfig.watcher.preferredStrategy;
+      const patchConfig = defaultConfig.patch;
+
+      const intro = 'You are an expert AI programmer. To modify a file, you MUST use a code block with a specified patch strategy.';
+
+      const syntaxAuto = `
+    **Syntax:**
+
+    \`\`\`typescript // filePath {patchStrategy}
+
+    ... content ...
+
+    \`\`\`
+
+    - \`filePath\`: The path to the file. **If the path contains spaces, it MUST
+    be enclosed in double quotes.**
+
+    - \`patchStrategy\`: (Optional) One of \`standard-diff\`,
+    \`search-replace\`. If omitted, the entire file is replaced (this is the
+    \`replace\` strategy).
+
+
+    **Examples:**
+
+    \`\`\`typescript // src/components/Button.tsx
+
+    ...
+
+    \`\`\`
+
+    \`\`\`typescript // "src/components/My Component.tsx" standard-diff
+
+    ...
+
+    \`\`\``;
+
+      const syntaxReplace = `
+    **Syntax:**
+
+    \`\`\`typescript // filePath
+
+    ... content ...
+
+    \`\`\`
+
+    - \`filePath\`: The path to the file. **If the path contains spaces, it MUST
+    be enclosed in double quotes.**
+
+    - Only the \`replace\` strategy is enabled. This means you must provide the
+    ENTIRE file content for any change. This is suitable for creating new files
+    or making changes to small files.`;
+
+      const syntaxStandardDiff = `
+    **Syntax:**
+
+    \`\`\`typescript // filePath standard-diff
+
+    ... diff content ...
+
+    \`\`\`
+
+    - \`filePath\`: The path to the file. **If the path contains spaces, it MUST
+    be enclosed in double quotes.**
+
+    - You must use the \`standard-diff\` patch strategy for all modifications.`;
+
+      const syntaxSearchReplace = `
+    **Syntax:**
+
+    \`\`\`typescript // filePath search-replace
+
+    ... diff content ...
+
+    \`\`\`
+
+    - \`filePath\`: The path to the file. **If the path contains spaces, it MUST
+    be enclosed in double quotes.**
+
+    - You must use the \`search-replace\` patch strategy for all
+    modifications.`;
+
+      const sectionStandardDiff = `---
+
+    ### Strategy 1: Advanced Unified Diff (\`standard-diff\`) - RECOMMENDED
+
+
+    Use for most changes, like refactoring, adding features, and fixing bugs.
+    It's resilient to minor changes in the source file.
+
+
+    **Diff Format:**
+
+    1.  **File Headers**: Start with \`--- {filePath}\` and \`+++ {filePath}\`.
+
+    2.  **Hunk Header**: Use \`@@ ... @@\`. Exact line numbers are not needed.
+
+    3.  **Context Lines**: Include 2-3 unchanged lines before and after your
+    change for context.
+
+    4.  **Changes**: Mark additions with \`+\` and removals with \`-\`. Maintain
+    indentation.
+
+
+    **Example:**
+
+    \`\`\`diff
+
+    --- src/utils.ts
+
+    +++ src/utils.ts
+
+    @@ ... @@
+        function calculateTotal(items: number[]): number {
+    -      return items.reduce((sum, item) => {
+
+    -        return sum + item;
+
+    -      }, 0);
+
+    +      const total = items.reduce((sum, item) => {
+
+    +        return sum + item * 1.1;  // Add 10% markup
+
+    +      }, 0);
+
+    +      return Math.round(total * 100) / 100;  // Round to 2 decimal places
+
+    +    }
+
+    \`\`\`
+
+    `;
+
+      const sectionSearchReplace = `---
+
+    ### Strategy 2: Search-Replace (\`search-replace\`)
+
+
+    Use for precise, surgical replacements. The \`SEARCH\` block must be an
+    exact match of the content in the file.
+
+
+    **Diff Format:**
+
+    Repeat this block for each replacement.
+
+    \`\`\`diff
+
+    <<<<<<< SEARCH
+
+    [exact content to find including whitespace]
+
+    =======
+
+    [new content to replace with]
+
+    >>>>>>> REPLACE
+
+    \`\`\`
+
+    `;
+
+      const otherOps = `---
+
+    ### Other Operations
+
+
+    -   **Creating a file**: Use the default \`replace\` strategy (omit the
+    strategy name) and provide the full file content.
+
+    -   **Deleting a file**:
+        \`\`\`typescript // path/to/file.ts
+        //TODO: delete this file
+        \`\`\`
+        \`\`\`typescript // "path/to/My Old Component.ts"
+        //TODO: delete this file
+        \`\`\`
+    -   **Renaming/Moving a file**:
+        \`\`\`json // rename-file
+        {
+          "from": "src/old/path/to/file.ts",
+          "to": "src/new/path/to/file.ts"
+        }
+        \`\`\`
+    `;
+
+      const finalSteps_rules = [];
+      if (patchConfig.minFileChanges > 0) {
+        finalSteps_rules.push(`You must modify at least ${patchConfig.minFileChanges} file(s) in this transaction.`);
+      }
+      if (patchConfig.maxFileChanges) {
+        finalSteps_rules.push(`You must not modify more than ${patchConfig.maxFileChanges} file(s) in this transaction.`);
+      }
+
+      const finalSteps_list = [
+        'Add your step-by-step reasoning in plain text before each code block.',
+      ];
+      if (finalSteps_rules.length > 0) {
+        finalSteps_list.push(`Adhere to file limits: ${finalSteps_rules.join(' ')}`);
+      }
+      finalSteps_list.push('ALWAYS add the following YAML block at the very end of your response. Use the exact projectId shown here. Generate a new random uuid for each response.');
+
+      const finalSteps_list_string = finalSteps_list.map((item, index) => `${index + 1}.  ${item}`).join('\n');
+
+      const finalSteps = `---
+
+    ### Final Steps
+
+
+    ${finalSteps_list_string}
+
+        \`\`\`yaml
+        projectId: ${projectId}
+        uuid: (generate a random uuid)
+        changeSummary: # A list of key-value pairs for changes
+          - edit: src/main.ts
+          - new: src/components/Button.tsx
+          - delete: src/utils/old-helper.ts
+        promptSummary: A brief summary of my request.
+        gitCommitMsg: >-
+          feat: A concise, imperative git commit message.
+
+          Optionally, provide a longer description here.
+        \`\`\`
+    `;
+
+      const strategyInfo = {
+        auto: { syntax: syntaxAuto, details: `${sectionStandardDiff}\n${sectionSearchReplace}` },
+        replace: { syntax: syntaxReplace, details: '' },
+        'standard-diff': { syntax: syntaxStandardDiff, details: sectionStandardDiff },
+        'search-replace': { syntax: syntaxSearchReplace, details: sectionSearchReplace },
+      };
+
+      const preferred = strategyInfo[preferredStrategy] ?? strategyInfo.auto;
+      const syntax = preferred.syntax;
+      const strategyDetails = preferred.details;
+
+      const promptParts = [intro, syntax, strategyDetails, otherOps, finalSteps];
+      return promptParts.filter(Boolean).join('\n');
+    };
+  src/services/init.service.ts: >-
+    import { promises as fs } from 'fs';
+
+    import path from 'path';
+
+    import { useInitStore } from '../stores/init.store';
+
+    import { INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS } from
+    '../constants/init.constants';
+
+    import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME, GITIGNORE_FILE_NAME,
+    GITIGNORE_COMMENT, SYSTEM_PROMPT_FILE_NAME } from
+    '../constants/fs.constants';
+
+    import { LoggerService } from './logger.service';
+
+    import { ShellService } from './shell.service';
+
+    import { getSystemPrompt } from './prompt.service';
+
+    import { ClipboardService } from './clipboard.service';
+
+
+    const CWD = process.cwd();
+
+
+    // --- UX Helpers ---
+
+    const delay = (ms: number) => new Promise(resolve => setTimeout(resolve,
+    ms));
+
+
+    // --- File System & Git Helpers ---
+
+
+    const fileExists = async (filePath: string): Promise<boolean> => {
+        try {
+            await fs.access(path.join(CWD, filePath));
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
+
+    const getProjectId = async (): Promise<{ id: string, from: 'package.json' |
+    'directory' }> => {
+        try {
+            if (await fileExists('package.json')) {
+                const pkgJsonPath = path.join(CWD, 'package.json');
+                const fileContent = await fs.readFile(pkgJsonPath, 'utf-8');
+                const pkgJson = JSON.parse(fileContent);
+                if (pkgJson.name && typeof pkgJson.name === 'string') {
+                    return { id: pkgJson.name, from: 'package.json' };
+                }
+            }
+        } catch (e) {
+            LoggerService.warn(`Could not read project name from package.json: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        return { id: path.basename(CWD), from: 'directory' };
+    };
+
+
+    const isGitRepository = async (): Promise<boolean> => {
+        const gitCheck = await ShellService.executeShellCommand('git rev-parse --is-inside-work-tree', CWD);
+        return gitCheck.exitCode === 0;
+    };
+
+
+    // --- Main Service Logic ---
+
+
+    const runInitializationProcess = async () => {
+        LoggerService.info('Starting initialization process...');
+        const { actions } = useInitStore.getState();
+        actions.resetInit();
+        actions.setTasks(INITIAL_ANALYZE_TASKS, INITIAL_CONFIGURE_TASKS);
+
+        actions.setPhase('ANALYZE');
+        LoggerService.debug('Phase set to ANALYZE');
+
+        await delay(200);
+
+        // 1. Analyze project
+        actions.updateAnalyzeTask('scan', 'active');
+        await delay(300);
+        const { id: projectId, from: projectIdFrom } = await getProjectId();
+        actions.updateAnalyzeTask('scan', 'done');
+        LoggerService.debug(`Scan complete. Project ID is ${projectId} from ${projectIdFrom}`);
+
+        await delay(150);
+        actions.updateAnalyzeTask('project-id', 'active');
+        await delay(300);
+        actions.updateAnalyzeTask('project-id', 'done', `Using '${projectId}' (from ${projectIdFrom})`);
+
+        await delay(150);
+        actions.updateAnalyzeTask('config', 'active');
+        await delay(300);
+        const configFound = await fileExists(CONFIG_FILE_NAME_JSON);
+        actions.updateAnalyzeTask('config', 'done', configFound ? 'Found' : 'Not found');
+        LoggerService.debug(`Config file found: ${configFound}`);
+
+        await delay(150);
+        actions.updateAnalyzeTask('gitignore', 'active');
+        await delay(300);
+        const gitignoreFound = await fileExists(GITIGNORE_FILE_NAME);
+        actions.updateAnalyzeTask('gitignore', 'done', gitignoreFound ? 'Found' : 'Not found');
+        LoggerService.debug(`.gitignore file found: ${gitignoreFound}`);
+
+        await delay(150);
+        actions.updateAnalyzeTask('git', 'active');
+        await delay(300);
+        const gitInitialized = await isGitRepository();
+        actions.updateAnalyzeTask('git', 'done', gitInitialized ? 'Found' : 'Not found');
+        LoggerService.debug(`Git repository found: ${gitInitialized}`);
+
+        actions.setAnalysisResults(projectId, gitignoreFound, gitInitialized, configFound);
+
+        const relayDirExists = await fileExists(STATE_DIRECTORY_NAME);
+        if (configFound && gitInitialized && relayDirExists) {
+            await delay(300);
+            actions.setPhase('ALREADY_INITIALIZED');
+            LoggerService.info('Project appears to be already initialized.');
+            return;
+        }
+
+        if (!gitInitialized) {
+            await delay(300);
+            actions.setPhase('GIT_INIT_PROMPT');
+            LoggerService.debug('Phase set to GIT_INIT_PROMPT');
+            return;
+        }
+
+        // If git is initialized, we can start configuration immediately before asking about .relay
+        await resumeInitializationProcess();
+    };
+
+
+    const resumeInitializationProcess = async () => {
+        const { gitInitChoice, interactiveChoice, actions, projectId, configFound } = useInitStore.getState();
+
+        await delay(200);
+
+        // This function handles the linear flow of initialization after analysis.
+        
+        // Step 1: Handle git initialization if needed.
+        if (gitInitChoice !== null && interactiveChoice === null) {
+            if (gitInitChoice === 'init') {
+                LoggerService.info('User chose to initialize git repository.');
+                const result = await ShellService.executeShellCommand('git init', CWD);
+                if (result.exitCode === 0) {
+                    LoggerService.info('Git repository initialized successfully.');
+                    useInitStore.getState().actions.setGitInitialized(true);
+                } else {
+                    LoggerService.error(`Failed to initialize git repository: ${result.stderr}`);
+                }
+            } else {
+                LoggerService.info('User chose to not initialize git repository.');
+            }
+            await delay(200);
+            // Fall through to start configuration.
+        }
+
+        // Step 2: Run pre-interactive configuration tasks. This runs after git choice, or immediately if git exists.
+        if (interactiveChoice === null) {
+            actions.setPhase('CONFIGURE');
+            if (!projectId) return LoggerService.error('Project ID not found. Cannot configure.');
+
+            // Task: Create relay.config.json
+            await delay(150);
+            actions.updateConfigureTask('config', 'active');
+            await delay(300);
+            if (!configFound) {
+                const defaultConfig = {
+                    $schema: 'https://relay.noca.pro/schema.json',
+                    projectId,
+                    watcher: {
+                        preferredStrategy: 'auto',
+                    },
+                    git: {
+                        autoCommit: false,
+                        autoGitBranch: {
+                            enabled: false,
+                            pattern: 'relay/{short_hash}',
+                        },
+                    },
+                    patch: {
+                        minFileChanges: 0,
+                        maxFileChanges: null,
+                        linter: { command: '', maxErrors: 0 },
+                        scripts: { pre: '', post: '' },
+                        autoApprove: false,
+                    },
+                };
+                await fs.writeFile(path.join(CWD, CONFIG_FILE_NAME_JSON), JSON.stringify(defaultConfig, null, 2));
+                LoggerService.info(`Created ${CONFIG_FILE_NAME_JSON}`);
+            }
+            actions.updateConfigureTask('config', 'done');
+
+            // Task: Initialize .relay state directory
+            await delay(150);
+            actions.updateConfigureTask('state-dir', 'active');
+            await delay(300);
+            const stateDir = path.join(CWD, STATE_DIRECTORY_NAME);
+            await fs.mkdir(path.join(stateDir, 'prompts'), { recursive: true });
+            await fs.mkdir(path.join(stateDir, 'transaction'), { recursive: true });
+            LoggerService.info(`Initialized directory ${STATE_DIRECTORY_NAME}/`);
+            actions.updateConfigureTask('state-dir', 'done');
+            
+            await delay(300);
+            actions.setPhase('INTERACTIVE');
+            return; // Pause for user input
+        }
+        
+        // Step 3: Run post-interactive configuration tasks.
+        if (interactiveChoice !== null) {
+            actions.setPhase('CONFIGURE');
+            await delay(200);
+
+            // Task: Generate system prompt
+            actions.updateConfigureTask('prompt', 'active');
+            await delay(300);
+            const systemPrompt = getSystemPrompt(projectId!);
+            const systemPromptPath = path.join(CWD, STATE_DIRECTORY_NAME, 'prompts', SYSTEM_PROMPT_FILE_NAME);
+            await fs.writeFile(systemPromptPath, systemPrompt);
+            LoggerService.info(`Generated system prompt at ${systemPromptPath}`);
+            actions.updateConfigureTask('prompt', 'done');
+
+            // Task: Update .gitignore
+            await delay(150);
+            if (interactiveChoice === 'ignore') {
+                actions.updateConfigureTask('gitignore', 'active');
+                await delay(300);
+                const gitignorePath = path.join(CWD, GITIGNORE_FILE_NAME);
+                const entry = `\n${GITIGNORE_COMMENT}\n/${STATE_DIRECTORY_NAME}/\n`;
+                try {
+                    if (await fileExists(GITIGNORE_FILE_NAME)) {
+                        const content = await fs.readFile(gitignorePath, 'utf-8');
+                        if (!content.includes(STATE_DIRECTORY_NAME)) {
+                            await fs.appendFile(gitignorePath, entry);
+                            LoggerService.info(`Updated ${GITIGNORE_FILE_NAME}`);
+                        }
+                    } else {
+                        await fs.writeFile(gitignorePath, entry.trim());
+                        LoggerService.info(`Created ${GITIGNORE_FILE_NAME}`);
+                    }
+                } catch (e) {
+                     LoggerService.error(`Failed to update ${GITIGNORE_FILE_NAME}: ${e instanceof Error ? e.message : String(e)}`);
+                }
+                 actions.updateConfigureTask('gitignore', 'done');
+            } else {
+                actions.updateConfigureTask('gitignore', 'done');
+            }
+
+            await delay(500);
+            actions.setPhase('FINALIZE');
+            LoggerService.info('Initialization process finalized.');
+            await ClipboardService.copySystemPrompt(projectId);
+        }
+    };
+
+
+    export const InitService = {
+        runInitializationProcess,
+        resumeInitializationProcess,
+    };
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 16

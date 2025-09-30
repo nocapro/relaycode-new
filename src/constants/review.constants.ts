@@ -5,6 +5,7 @@ import type { ActionItem } from '../types/actions.types';
  * Constants for the Review screen and process.
  */
 export const INITIAL_APPLY_STEPS: ApplyStep[] = [
+    { id: 'pre-command', title: 'Running pre-command script...', status: 'pending', substeps: [] },
     { id: 'snapshot', title: 'Reading initial file snapshot...', status: 'pending' },
     { id: 'memory', title: 'Applying operations to memory...', status: 'pending', substeps: [] },
     { id: 'disk', title: 'Writing changes to disk...', status: 'pending', substeps: [] },

@@ -110,6 +110,13 @@ const commitState = async (uuid: string, cwd: string = process.cwd()): Promise<v
   }
 };
 
+const hasBeenProcessed = async (uuid: string, cwd: string = process.cwd()): Promise<boolean> => {
+  const db = getDb(cwd);
+  const record = await db.query().from('transactions').where({ uuid }).first();
+  // 'committed' and 'undone' transactions are considered final.
+  return !!record && (record.status === 'committed' || record.status === 'undone');
+};
+
 const deletePendingState = async (uuid: string, cwd: string = process.cwd()): Promise<void> => {
   if (!uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(uuid)) {
     LoggerService.error(`Fatal: Invalid UUID provided for deletePendingState: ${uuid}`);
@@ -122,6 +129,12 @@ const deletePendingState = async (uuid: string, cwd: string = process.cwd()): Pr
   if (updated.length === 0) {
     LoggerService.debug(`Could not find pending transaction with uuid ${uuid} to mark as undone.`);
   }
+};
+
+const readStateFile = async (uuid: string, cwd: string = process.cwd()): Promise<StateFile | null> => {
+  const db = getDb(cwd);
+  const record = await db.query().from('transactions').where({ uuid, status: 'committed' }).first();
+  return record ? toStateFile(record) : null;
 };
 
 const readAllStateFiles = async (cwd: string = process.cwd()): Promise<StateFile[]> => {
@@ -147,5 +160,7 @@ export const PersistenceService = {
     writePendingState,
     commitState,
     deletePendingState,
+    hasBeenProcessed,
     readAllStateFiles,
+    readStateFile,
 };
