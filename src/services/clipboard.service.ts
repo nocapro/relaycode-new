@@ -74,23 +74,17 @@ const processClipboardContent = async () => {
         // Add to store so it exists for the review process
         useTransactionStore.getState().actions.addTransaction(newTransaction);
 
-        // Immediately start the review process
+        // Immediately start the review process, which shows the processing screen
         LoggerService.debug(`Starting apply process for new transaction ${newTransaction.id}`);
         useReviewStore.getState().actions.startProcessing(newTransaction.id);
-
-        useNotificationStore.getState().actions.show({
-            type: 'info',
-            title: 'Processing Pasted Patch',
-            message: `Applying new transaction "${newTransaction.hash}"...`,
-            duration: 2,
-        });
     } catch (error) {
-        LoggerService.error(`Failed to process clipboard content: ${getErrorMessage(error)}`);
+        const errorMessage = getErrorMessage(error);
+        LoggerService.error(`Failed to process clipboard content: ${errorMessage}`);
         useNotificationStore.getState().actions.show({
             type: 'error',
-            title: 'Clipboard Error',
-            message: 'Could not process clipboard content.',
-            duration: 3,
+            title: 'Patch Error',
+            message: `Failed to process patch from clipboard: ${errorMessage}`,
+            duration: 5,
         });
     }
 };

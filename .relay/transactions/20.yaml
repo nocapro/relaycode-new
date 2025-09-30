@@ -1,0 +1,182 @@
+uuid: 4403de42-1e96-41e8-a16f-1607a75222ef
+projectId: relaycode-new
+createdAt: '2025-09-30T11:24:53.423Z'
+gitCommitMsg: >-
+  feat: Show review processing screen directly on paste
+
+  Removes the notification that was shown after pasting a valid LLM response.
+  The application now transitions directly to the review processing screen,
+  providing a smoother user experience. Notifications for invalid content or
+  errors are preserved.
+promptSummary: >-
+  After pasting a valid LLM response, the application should show the review
+  processing screen directly instead of a notification.
+reasoning:
+  - >-
+    My goal is to modify the application's behavior when a user pastes content
+    using `Ctrl+V`. If the pasted content is a valid LLM response containing a
+    patch, the application should immediately display the
+    `ReviewProcessingScreen`. If the content is invalid or causes an error, a
+    notification should be shown as before.
+  - >-
+    Currently, even on a successful paste of a valid patch, a notification is
+    displayed. This notification acts as an overlay, hiding the
+    `ReviewProcessingScreen` that is being prepared in the background. The fix
+    is to prevent this notification from being shown on a successful paste.
+  - 'Here''s my plan:'
+  - 1.  I will edit `src/services/clipboard.service.ts`.
+  - >-
+    2.  In the `processClipboardContent` function, I will locate the code block
+    that handles a successful patch detection.
+  - >-
+    3.  I will remove the call to
+    `useNotificationStore.getState().actions.show(...)` that is triggered after
+    successfully initiating the patch review process. This will prevent the
+    notification overlay from appearing and allow the `ReviewProcessingScreen`
+    to be visible immediately.
+  - >-
+    This change ensures that notifications are still shown for invalid content,
+    empty patches, or processing errors, as per the requirement.
+  - >-
+    I've also updated the comment to reflect why the notification is no longer
+    needed.
+operations:
+  - type: write
+    path: src/services/clipboard.service.ts
+    content: >+
+      --- src/services/clipboard.service.ts
+
+      +++ src/services/clipboard.service.ts
+
+      @@ -78,16 +78,9 @@
+               // Add to store so it exists for the review process
+               useTransactionStore.getState().actions.addTransaction(newTransaction);
+       
+      -        // Immediately start the review process
+
+      +        // Immediately start the review process, which shows the
+      processing screen
+               LoggerService.debug(`Starting apply process for new transaction ${newTransaction.id}`);
+               useReviewStore.getState().actions.startProcessing(newTransaction.id);
+      -
+
+      -        useNotificationStore.getState().actions.show({
+
+      -            type: 'info',
+
+      -            title: 'Processing Pasted Patch',
+
+      -            message: `Applying new transaction
+      "${newTransaction.hash}"...`,
+
+      -            duration: 2,
+
+      -        });
+           } catch (error) {
+               LoggerService.error(`Failed to process clipboard content: ${getErrorMessage(error)}`);
+               useNotificationStore.getState().actions.show({
+
+    patchStrategy: standard-diff
+snapshot:
+  src/services/clipboard.service.ts: |-
+    import { useTransactionStore } from '../stores/transaction.store';
+    import { useNotificationStore } from '../stores/notification.store';
+    import { useConfigStore } from '../stores/config.store';
+    import { useReviewStore } from '../stores/review.store';
+    import { LoggerService } from './logger.service';
+    import clipboardy from 'clipboardy';
+    import { getSystemPrompt } from './prompt.service';
+    import { parseLLMResponse } from 'relaycode-core';
+    import { TransactionService } from './transaction.service';
+    import { getErrorMessage } from '../utils/errors';
+
+    const copySystemPrompt = async (projectId?: string | null) => {
+        try {
+            const { config } = useConfigStore.getState();
+            if (!config) throw new Error('Configuration not loaded. Cannot generate system prompt.');
+
+            const id = projectId || config.projectId;
+            if (!id) throw new Error('Project ID not available to generate system prompt.');
+            const prompt = getSystemPrompt(id, config);
+            await clipboardy.write(prompt);
+            LoggerService.info('System prompt copied to clipboard.');
+            useNotificationStore.getState().actions.show({
+                type: 'success',
+                title: 'Clipboard Updated',
+                message: 'System prompt has been copied to your clipboard.',
+                duration: 2,
+            });
+        } catch (error) {
+            LoggerService.error(`Failed to copy system prompt to clipboard: ${getErrorMessage(error)}`);
+            useNotificationStore.getState().actions.show({
+                type: 'error',
+                title: 'Clipboard Error',
+                message: 'Could not copy system prompt to clipboard.',
+                duration: 3,
+            });
+        }
+    };
+
+    /**
+     * Processes the clipboard content to find and apply a relaycode patch.
+     */
+    const processClipboardContent = async () => {
+        LoggerService.info('Manual paste detected. Processing clipboard content...');
+
+        try {
+            const clipboardContent = await clipboardy.read();
+            const parsedResponse = parseLLMResponse(clipboardContent);
+
+            if (!parsedResponse) {
+                LoggerService.debug('No valid patch detected in clipboard content.');
+                useNotificationStore.getState().actions.show({
+                    type: 'info',
+                    title: 'Clipboard Ignored',
+                    message: 'Pasted content was not a valid patch.',
+                    duration: 3,
+                });
+                return;
+            }
+
+            if (parsedResponse.operations.length === 0) {
+                LoggerService.warn('Parsed response has no operations to process.');
+                useNotificationStore.getState().actions.show({
+                    type: 'warning',
+                    title: 'Empty Patch',
+                    message: 'The patch has no file operations to apply.',
+                    duration: 3,
+                });
+                return;
+            }
+
+            LoggerService.debug('Valid patch detected in clipboard. Creating transaction.');
+            const newTransaction = await TransactionService.createTransactionFromParsedResponse(parsedResponse);
+
+            // Add to store so it exists for the review process
+            useTransactionStore.getState().actions.addTransaction(newTransaction);
+
+            // Immediately start the review process, which shows the processing screen
+            LoggerService.debug(`Starting apply process for new transaction ${newTransaction.id}`);
+            useReviewStore.getState().actions.startProcessing(newTransaction.id);
+        } catch (error) {
+            LoggerService.error(`Failed to process clipboard content: ${getErrorMessage(error)}`);
+            useNotificationStore.getState().actions.show({
+                type: 'error',
+                title: 'Clipboard Error',
+                message: 'Could not process clipboard content.',
+                duration: 3,
+            });
+        }
+    };
+
+    export const ClipboardService = {
+        processClipboardContent,
+        copySystemPrompt,
+    };
+approved: false
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: undone
+id: 20

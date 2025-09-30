@@ -1,3 +1,8 @@
+
+1. after ctrl+v llm response, should directly show review processing screen not notification screen. except when the text is not valid, then show notification
+
+===
+
 current relaycode-tui project UI has been approved as prototyping simulation
 
 so lets make the program backend production ready, no mock, no simulation, all real. all without causing UI regression. start with apply patches from clipboard flow which is the call to parseLLMResponse which comes from the external relaycode-core package, while doing parseLLMResponse, show review processing screen. basically after user pasting should directly show review processing screen. except when the text is not valid, show notification
