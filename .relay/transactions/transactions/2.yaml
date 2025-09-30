@@ -1,6 +1,6 @@
 uuid: 1391de7c-a492-4f0e-b2d9-e47e85c29a8a
 projectId: relaycode-new
-createdAt: '2025-09-30T11:30:01.937Z'
+createdAt: '2025-09-30T11:32:40.383Z'
 approved: false
 gitCommitMsg: >-
   feat(notifications): Improve clipboard processing error notification
@@ -126,12 +126,13 @@ snapshot:
             LoggerService.debug(`Starting apply process for new transaction ${newTransaction.id}`);
             useReviewStore.getState().actions.startProcessing(newTransaction.id);
         } catch (error) {
-            LoggerService.error(`Failed to process clipboard content: ${getErrorMessage(error)}`);
+            const errorMessage = getErrorMessage(error);
+            LoggerService.error(`Failed to process clipboard content: ${errorMessage}`);
             useNotificationStore.getState().actions.show({
                 type: 'error',
-                title: 'Clipboard Error',
-                message: 'Could not process clipboard content.',
-                duration: 3,
+                title: 'Patch Error',
+                message: `Failed to process patch from clipboard: ${errorMessage}`,
+                duration: 5,
             });
         }
     };
@@ -145,4 +146,4 @@ linesRemoved: null
 linesDifference: null
 gitCommittedAt: null
 status: pending
-id: 1
+id: 2

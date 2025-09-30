@@ -26,12 +26,13 @@ const copySystemPrompt = async (projectId?: string | null) => {
             duration: 2,
         });
     } catch (error) {
-        LoggerService.error(`Failed to copy system prompt to clipboard: ${getErrorMessage(error)}`);
+        const errorMessage = getErrorMessage(error);
+        LoggerService.error(`Failed to process clipboard content: ${errorMessage}`);
         useNotificationStore.getState().actions.show({
             type: 'error',
-            title: 'Clipboard Error',
-            message: 'Could not copy system prompt to clipboard.',
-            duration: 3,
+            title: 'Patch Error',
+            message: `Failed to process patch from clipboard: ${errorMessage}`,
+            duration: 5,
         });
     }
 };
