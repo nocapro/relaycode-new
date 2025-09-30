@@ -3,6 +3,8 @@ import type { CopyItem } from '../types/copy.types';
 import { COPYABLE_ITEMS } from '../constants/copy.constants';
 import { CommitService } from './commit.service';
 import { FileSystemService } from './fs.service';
+import { PersistenceService } from './persistence.service';
+import * as yaml from 'js-yaml';
 
 const formatFileContext = (filePath: string, content: string): string => {
     const lang = filePath.split('.').pop() || '';
@@ -73,7 +75,13 @@ const getCopyItemsForDetail = (
             },
         },
         uuidItem,
-        { id: 'yaml', key: 'Y', label: COPYABLE_ITEMS.FULL_YAML, getData: () => '... YAML representation ...' }, // Mocking this
+        {
+            id: 'yaml', key: 'Y', label: COPYABLE_ITEMS.FULL_YAML,
+            getData: async () => {
+                const stateFile = await PersistenceService.readTransactionByUuid(transaction.id);
+                return stateFile ? yaml.dump(stateFile) : `Could not find transaction state for ${transaction.id}`;
+            },
+        },
     ];
 };
 
@@ -100,7 +108,19 @@ const getCopyItemsForHistory = (
             },
         },
         { id: 'uuids', key: 'U', label: COPYABLE_ITEMS.UUIDS, getData: () => transactions.map(tx => tx.id).join('\n') },
-        { id: 'yaml', key: 'Y', label: COPYABLE_ITEMS.FULL_YAML, getData: () => '... YAML representation ...' },
+        {
+            id: 'yaml', key: 'Y', label: COPYABLE_ITEMS.FULL_YAML,
+            getData: async () => {
+                if (transactions.length === 0) return '';
+                const stateFiles = await Promise.all(
+                    transactions.map(tx => PersistenceService.readTransactionByUuid(tx.id)),
+                );
+                const validStateFiles = stateFiles.filter(Boolean);
+                if (validStateFiles.length === 0) return 'No transaction states found.';
+                if (validStateFiles.length === 1) return yaml.dump(validStateFiles[0]);
+                return yaml.dump(validStateFiles);
+            },
+        },
     ];
 };
 

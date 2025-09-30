@@ -12,7 +12,7 @@ const getStateDirectory = (cwd: string = process.cwd()): string => {
   return path.join(cwd, '.relay');
 };
 
-export const relaySchema = konro.createSchema({
+const relaySchema = konro.createSchema({
   tables: {
     transactions: {
       id: konro.id(),
@@ -35,7 +35,7 @@ export const relaySchema = konro.createSchema({
   relations: () => ({}),
 });
 
-export type RelaySchema = typeof relaySchema;
+type RelaySchema = typeof relaySchema;
 type TransactionRecord = RelaySchema['base']['transactions'];
 
 function toStateFile(record: TransactionRecord): StateFile {
@@ -72,7 +72,7 @@ function getDb(cwd: string = process.cwd()): OnDemandDbContext<RelaySchema> {
 
   const adapter = konro.createFileAdapter({
     format: 'yaml',
-    perRecord: { dir: path.join(dbDir, 'transactions') },
+    perRecord: { dir: dbDir },
     mode: 'on-demand',
   });
 
@@ -99,6 +99,15 @@ const writePendingState = async (state: StateFile, cwd: string = process.cwd()):
 
   const data = { ...fromStateFile(state), status: 'pending' };
   await db.insert('transactions', data as any);
+};
+
+const updatePendingState = async (state: StateFile, cwd: string = process.cwd()): Promise<void> => {
+    const db = getDb(cwd);
+    const data = fromStateFile(state);
+    const updated = await db.update('transactions').set(data as any).where({ uuid: state.uuid, status: 'pending' });
+    if (updated.length === 0) {
+        LoggerService.warn(`Could not find pending transaction with uuid ${state.uuid} to update.`);
+    }
 };
 
 const commitState = async (uuid: string, cwd: string = process.cwd()): Promise<void> => {
@@ -131,6 +140,12 @@ const deletePendingState = async (uuid: string, cwd: string = process.cwd()): Pr
   }
 };
 
+const readTransactionByUuid = async (uuid: string, cwd: string = process.cwd()): Promise<StateFile | null> => {
+  const db = getDb(cwd);
+  const record = await db.query().from('transactions').where({ uuid }).first();
+  return record ? toStateFile(record) : null;
+};
+
 const readStateFile = async (uuid: string, cwd: string = process.cwd()): Promise<StateFile | null> => {
   const db = getDb(cwd);
   const record = await db.query().from('transactions').where({ uuid, status: 'committed' }).first();
@@ -156,11 +171,38 @@ const readAllStateFiles = async (cwd: string = process.cwd()): Promise<StateFile
     return validResults;
 };
 
+const isRevertTransaction = (state: StateFile): boolean => {
+    return state.reasoning.some(r => r.startsWith('Reverting transaction'));
+};
+
+const getRevertedTransactionUuid = (state: StateFile): string | null => {
+    for (const r of state.reasoning) {
+        const match = r.match(/^Reverting transaction ([\w-]+)\./);
+        if (match && match[1]) {
+            return match[1];
+        }
+    }
+    return null;
+};
+
+const updateStateFileStatus = async (uuid: string, status: string, cwd: string = process.cwd()): Promise<void> => {
+    const db = getDb(cwd);
+    const updated = await db.update('transactions').set({ status }).where({ uuid });
+    if (updated.length === 0) {
+        LoggerService.warn(`Could not find transaction with uuid ${uuid} to update status to '${status}'.`);
+    }
+};
+
 export const PersistenceService = {
     writePendingState,
+    updatePendingState,
     commitState,
     deletePendingState,
     hasBeenProcessed,
     readAllStateFiles,
     readStateFile,
+    readTransactionByUuid,
+    isRevertTransaction,
+    getRevertedTransactionUuid,
+    updateStateFileStatus,
 };

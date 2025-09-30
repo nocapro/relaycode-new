@@ -3,6 +3,9 @@ import { useAppStore } from './app.store';
 import { useTransactionStore } from './transaction.store';
 import { useViewStore } from './view.store';
 import { AiService } from '../services/ai.service';
+import { FileSystemService } from '../services/fs.service';
+import { PatchService } from '../services/patch.service';
+import { PersistenceService } from '../services/persistence.service';
 import { useConfigStore } from './config.store';
 import { ReviewService } from '../services/review.service';
 import { INITIAL_APPLY_STEPS, PATCH_STATUS, REVIEW_BODY_VIEWS, BULK_INSTRUCT_OPTIONS, BULK_REPAIR_OPTIONS, INITIAL_AI_PROCESSING_STEPS } from '../constants/review.constants';
@@ -59,8 +62,8 @@ interface ReviewState {
             'diff' | 'reasoning' | 'script_output' | 'bulk_repair' | 'confirm_handoff'
         >) => void;
         setBodyView: (view: ReviewBodyView) => void;
-        approve: () => void;
-        rejectTransaction: () => void;
+        approve: () => Promise<void>;
+        rejectTransaction: () => Promise<void>;
         startProcessing: (transactionId: string) => void;
         tryRepairFile: (fileId: string) => void;
         showBulkRepair: () => void;
@@ -111,26 +114,12 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
             const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
             if (!transaction) return;
 
-            // This logic is preserved from the deleted `prepareTransactionForReview`
-            // to allow debug screens to jump directly to a pre-populated review state
-            // without running the full simulation.
-            const isFailureCase = transaction.id === '1';
-            const fileReviewStates = new Map<string, { status: FileReviewStatus; error?: string }>();
-            (transaction.files || []).forEach((file, index) => {
-                if (isFailureCase) {
-                    const isFailedFile = index > 0;
-                    const status = isFailedFile ? 'FAILED' : 'APPROVED';
-                    const error = isFailedFile ? (index === 1 ? 'Hunk #1 failed to apply' : 'Context mismatch at line 92') : undefined;
-                    fileReviewStates.set(file.id, { status, error });
-                } else {
-                    fileReviewStates.set(file.id, { status: 'APPROVED' });
-                }
-            });
-            const patchStatus = isFailureCase ? 'PARTIAL_FAILURE' : 'SUCCESS';
+            // This action now simply selects the transaction and resets the review state.
+            // The actual review state (file statuses, etc.) is populated by `startProcessing`.
             useViewStore.getState().actions.setSelectedTransactionId(transaction.id);
             set({
-                patchStatus,
-                fileReviewStates,
+                patchStatus: PATCH_STATUS.SUCCESS, // Default to success, will be updated by processing
+                fileReviewStates: new Map(),
                 processingStartTime: null,
                 selectedItemIndex: 0,
                 bodyView: initialState?.bodyView ?? REVIEW_BODY_VIEWS.NONE,
@@ -152,16 +141,23 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
             };
         }),
         setBodyView: (view) => set({ bodyView: view }),
-        approve: () => {
+        approve: async () => {
             const { selectedTransactionId } = useViewStore.getState();
             if (selectedTransactionId) {
+                await PersistenceService.commitState(selectedTransactionId);
                 useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'APPLIED');
                 useAppStore.getState().actions.showDashboardScreen();
             }
         },
-        rejectTransaction: () => {
+        rejectTransaction: async () => {
             const { selectedTransactionId } = useViewStore.getState();
             if (selectedTransactionId) {
+                // In a real app, you'd show a spinner here
+                const pendingTx = await PersistenceService.readTransactionByUuid(selectedTransactionId);
+                if (pendingTx && pendingTx.snapshot) {
+                    await FileSystemService.restoreSnapshot(pendingTx.snapshot);
+                }
+                await PersistenceService.deletePendingState(selectedTransactionId);
                 useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'REJECTED');
                 useAppStore.getState().actions.showDashboardScreen();
             }
@@ -192,7 +188,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
             });
 
             showReviewProcessingScreen();
-            const simulationGenerator = ReviewService.startPatchApplicationProcess(transaction, config);
+            const simulationGenerator = PatchService.applyPatch(transaction, config);
             let simulationResult: SimulationResult;
 
             // Manually iterate to get the return value from the async generator
@@ -351,17 +347,10 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
                     ReviewService.generateBulkRepairPrompt(failedFiles);
                     set({ bodyView: REVIEW_BODY_VIEWS.NONE });
                     break;
-                case 2: {
+                case 2: // Re-apply - This was a mock and doesn't have a real-world equivalent.
+                    // Re-applying a failed patch will just fail again. This option is now a no-op.
                     set({ bodyView: REVIEW_BODY_VIEWS.NONE });
-                    failedFiles.forEach(f => get().actions.updateFileReviewStatus(f.id, 'RE_APPLYING'));
-                    const results = await ReviewService.runBulkReapply(failedFiles);
-                    results.forEach((result: { id: string; status: FileReviewStatus; error?: string }) => {
-                        get().actions.updateFileReviewStatus(
-                            result.id, result.status, result.error,
-                        );
-                    });
                     break;
-                }
                 case 3:
                     get().actions.setBodyView('confirm_handoff');
                     break;

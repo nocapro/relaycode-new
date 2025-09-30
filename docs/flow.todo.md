@@ -1,7 +1,19 @@
+current relaycode-tui project UI has been approved as prototyping simulation
 
-1. after ctrl+v llm response, should directly show review processing screen not notification screen. except when the text is not valid, then show notification
+so lets make the program backend production ready, no mock, no simulation, all real. all without causing UI regression. start review screens from review processing screen, review screen, user actions like approve reject copy etc up to going back to dashboard seeing the event stream
 
-===
+important:
+
+1. relaycode.old is the old production version for you to see the backend and flow logic as bare minimum implementation
+2. use HOF, no OOP no classes.
+3. docs/relaycode-tui/review-screen.readme.md is your guardrails for UI and UX
+4. you are free to improve relaycode.old/packages/relaycode-core for separated concerns and programmatic api extension because the main difference to relaycode.old that it is atomic rollbacks on failure. but now relaycode-tui is so granular approval rejection not atomic where each failure can be handled individually.
+
+=== DONE
+
+after ctrl+v llm response, should directly show review processing screen not notification screen. except when the text is not valid, then show notification
+
+=== DONE
 
 current relaycode-tui project UI has been approved as prototyping simulation
 

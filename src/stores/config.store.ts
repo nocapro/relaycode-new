@@ -19,10 +19,10 @@ export const useConfigStore = create<ConfigState>((set) => ({
             if (loadedConfig) {
                 set({ config: loadedConfig, isInitialized: true });
             } else {
-                // In a real app, we might want to handle this more gracefully,
-                // perhaps by setting a default config or an "isError" state.
-                // For now, we'll assume a config might not exist if `init` hasn't run.
-                set({ config: null, isInitialized: true });
+                // If no config file is found, use a default one.
+                // The UI can check if a file exists to prompt for initialization.
+                const defaultConfig = await ConfigService.getDefaultConfig(cwd);
+                set({ config: defaultConfig, isInitialized: true });
             }
         },
     },

@@ -77,7 +77,7 @@ export async function* applyPatch(
 
         yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'done' } };
         if (useReviewStore.getState().isCancelling) {
-            return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates: new Map() };
+            throw new Error('Operation cancelled by user');
         }
 
         // 2. Apply in-memory
@@ -170,7 +170,11 @@ export async function* applyPatch(
         await PersistenceService.deletePendingState(transaction.id);
         // Rollback filesystem changes
         if (Object.keys(snapshot).length > 0) {
-            await FileSystemService.restoreSnapshot(snapshot);
+            try {
+                await FileSystemService.restoreSnapshot(snapshot);
+            } catch (restoreError) {
+                LoggerService.error(`FATAL: Rollback failed: ${getErrorMessage(restoreError)}`);
+            }
         }
 
         // Update UI state to reflect failure
@@ -195,3 +199,7 @@ export async function* applyPatch(
         return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates, scriptResults: [] };
     }
 }
+
+export const PatchService = {
+    applyPatch,
+};

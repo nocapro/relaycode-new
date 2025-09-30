@@ -1,9 +1,8 @@
 import { useTransactionStore } from '../stores/transaction.store';
 import { useNotificationStore } from '../stores/notification.store';
-import type { ApplyUpdate, SimulationResult } from '../stores/review.store';
 import type { Transaction, FileItem, FileReviewStatus } from '../types/domain.types';
-import type { Config } from '../types/config.types';
-import { applyPatch } from './patch.service';
+import { PersistenceService } from './persistence.service';
+import { useAppStore } from '../stores/app.store';
 
 const generateBulkRepairPrompt = (failedFiles: FileItem[]): string => {
     return `The previous patch failed to apply to MULTIPLE files. Please generate a new, corrected patch that addresses all the files listed below.
@@ -58,32 +57,20 @@ ${failedFiles.map(f => `- FAILED: ${f.path} (Error: ${fileReviewStates.get(f.id)
 Your job is to now work with me to fix the FAILED files and achieve the original goal of the transaction. Please start by asking me which file you should work on first.`;
 };
 
-const performHandoff = (hash: string) => {
+const performHandoff = async (hash: string) => {
     // This is a bit of a hack to find the right transaction to update in the demo
     const txToUpdate = useTransactionStore.getState().transactions.find(tx => tx.hash === hash);
     if (txToUpdate) {
+        await PersistenceService.updateStateFileStatus(txToUpdate.id, 'handoff');
         useTransactionStore.getState().actions.updateTransactionStatus(txToUpdate.id, 'HANDOFF');
     }
 
     useAppStore.getState().actions.showDashboardScreen();
 };
 
-async function* startPatchApplicationProcess(    transaction: Transaction,
-    config: Config,
-): AsyncGenerator<ApplyUpdate, SimulationResult> {
-    const patchGenerator = applyPatch(transaction, config);
-    let result = await patchGenerator.next();
-    while (!result.done) {
-        yield result.value;
-        result = await patchGenerator.next();
-    }
-    return result.value; // The return value is in `value` when `done` is true
-}
-
 // --- Prompts & Handoff (will be refactored later) ---
 // The rest of the functions are kept for now to avoid breaking other parts of the UI,
 // but their logic will be moved or replaced.
-import { useAppStore } from '../stores/app.store';
 
 const generateSingleFileRepairPrompt = (file: FileItem, error?: string): string => {
     return `The patch failed to apply to ${file.path}. Please generate a corrected patch.
@@ -154,37 +141,13 @@ const generateBulkInstructPrompt = (rejectedFiles: FileItem[], transaction: Tran
     return `The user has rejected changes in multiple files for the goal: "${transaction.message}".\n\nThe rejected files are:\n${fileList}\n\nPlease provide an alternative patch for all of them.`;
 };
 
-const runBulkReapply = async (
-    failedFiles: FileItem[],
-): Promise<{ id: string; status: FileReviewStatus; error?: string }[]> => {
-    await sleep(1500); // Simulate re-apply
-
-    // Mock a mixed result
-    let first = true;
-    return failedFiles.map(file => {
-        if (first) {
-            first = false;
-            return { id: file.id, status: 'APPROVED' as const };
-        } else {
-            return {
-                id: file.id,
-                status: 'FAILED' as const,
-                error: "'replace' failed: markers not found",
-            };
-        }
-    });
-};
-
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 export const ReviewService = {
     generateBulkRepairPrompt,
     generateBulkInstructPrompt,
     generateHandoffPrompt,
     performHandoff,
-    startPatchApplicationProcess,
     generateSingleFileRepairPrompt,
     tryRepairFile,
     generateSingleFileInstructPrompt,
     tryInstructFile,
-    runBulkReapply,
 };

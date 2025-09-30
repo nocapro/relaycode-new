@@ -1,340 +1,245 @@
-Here is the master plan for refactoring the `relaycode-tui` backend to be production-ready, moving away from all mock implementations.
-
 ```yaml
 plan:
-  uuid: '3a8d1b1f-7b1e-4f5c-8a3d-9c8e2f0a1b4c'
+  uuid: '9b8a1c7d-3f0e-4b6a-8d1e-5a7c8b2f0a9b'
   status: 'todo'
-  title: 'Refactor Relaycode TUI Backend to Production-Ready State'
+  title: 'Refactor TUI Backend to be Production-Ready'
   introduction: |
-    This master plan outlines the comprehensive refactoring of the relaycode-tui backend from a UI prototype with simulated logic to a production-ready application. The core objective is to replace all mock implementations with real, robust backend logic for clipboard processing, patch application, file system interaction, and state management, without causing any UI regressions.
+    This plan outlines the comprehensive refactoring of the relaycode-tui backend, transitioning it from a mocked simulation to a production-grade application. The core objective is to replace all simulated logic with real implementations for file system operations, state persistence, and external script execution, ensuring no UI regressions in the process.
 
-    The primary focus will be on the "apply patch from clipboard" workflow. This involves integrating the `relaycode-core` library for parsing, implementing real file and shell operations, and establishing a persistent state using the `konro` database adapter. The logic and patterns from the battle-tested `relaycode.old` CLI application will serve as the blueprint for this transition, adapted to the new service-oriented, functional architecture of the TUI.
+    We will draw inspiration and proven logic from the `relaycode.old` codebase, adapting its functional, non-OOP patterns to the TUI's more advanced, non-atomic transaction model. The TUI's granular review capabilities—allowing for individual file approval, rejection, and repair—necessitate a more sophisticated backend than the old CLI's atomic rollback system. This refactor will introduce a robust service layer to handle these complexities.
 
-    The refactoring is structured into four main parts. We will begin by building a solid foundation with configuration management and a reliable persistence layer. Next, we will implement real clipboard parsing and transaction creation. The third part focuses on the heart of the application: the patch application engine itself. Finally, we will refactor the initialization process to align with the new production-ready services. This phased approach ensures that dependencies are handled correctly and the system remains stable throughout the refactoring process.
+    The strategy involves a bottom-up approach. We will first establish foundational services for filesystem, shell, and configuration. Upon this, we'll build a `PersistenceService` using KonroDB for state management and a `PatchService` to orchestrate the entire patch application lifecycle. State stores will be rewired to use these new services, making the transition transparent to the UI components. The final result will be a stable, real-world application ready for users.
   parts:
-    - uuid: 'e9f4c1a2-3b8d-4a1e-9f7c-6d5a1b3c4d9e'
+    - uuid: 'a1b2c3d4-e5f6-7890-1234-567890abcdef'
       status: 'todo'
-      name: 'Part 1: Foundational Services - Configuration & Persistence'
+      name: 'Part 1: Foundational Service Layer Implementation'
       reason: |
-        Before implementing the core application logic, we need a solid foundation. This part establishes a system for loading and accessing project configuration from `relay.config.json` and ensures the persistence layer, which manages transaction history, is robust and correctly implemented. These services are critical dependencies for the patch application engine.
+        To build a production-ready application, we must first replace the core simulated interactions with the operating system. This part establishes a solid foundation of services for filesystem, shell execution, configuration management, and data persistence, adapting proven logic from `relaycode.old`.
       steps:
-        - uuid: 'c1d2e3f4-5b6c-4a7d-8e9f-0a1b2c3d4e5f'
+        - uuid: '1c0d8f5e-9e8d-4f7b-9c7a-6b5e4d3c2b1a'
           status: 'todo'
-          name: '1. Create Configuration Service and Store'
+          name: '1. Refactor PersistenceService with Production Logic'
           reason: |
-            The application needs a centralized, non-mock way to access settings from `relay.config.json`. A dedicated service will handle finding and parsing the file, while a Zustand store will provide efficient, app-wide access to the loaded configuration, preventing redundant file reads.
-          files:
-            - 'src/services/config.service.ts' # New file
-            - 'src/stores/config.store.ts'     # New file
-            - 'src/types/config.types.ts'
-          operations:
-            - "Create a new file `src/services/config.service.ts`."
-            - "In `config.service.ts`, implement `findConfig()` and `loadConfig()` functions, adapting logic from `relaycode.old/src/core/config.ts` to locate and parse `relay.config.json`."
-            - "Implement a function `getDefaultConfig()` that provides fallback values for missing configuration keys, ensuring the application can run with a minimal config file."
-            - "Create a new file `src/stores/config.store.ts` for a Zustand store."
-            - "The `config.store` will hold the loaded `Config` object and expose an action, `initializeConfig()`, which uses the `ConfigService` to load the configuration into state at application startup."
-            - "Update `index.tsx` to call `config.store.actions.initializeConfig()` during the application's bootstrap phase."
-
-        - uuid: 'f5e4d3c2-1b0a-4d7c-8a9b-0c1d2e3f4b5c'
-          status: 'todo'
-          name: '2. Solidify Persistence Service'
-          reason: |
-            The current `PersistenceService` is a good port of the old `db.ts`, but it needs to be enhanced with critical state management functions from `relaycode.old/src/core/state.ts` to prevent processing duplicate patches and to correctly handle the transaction lifecycle.
+            The existing `PersistenceService` is a stub. This step will replace its contents with the production-ready KonroDB setup from `relaycode.old/src/core/db.ts` and state management logic from `relaycode.old/src/core/state.ts` to handle reading and writing transaction data to the `.relay` directory.
           files:
             - 'src/services/persistence.service.ts'
           operations:
-            - "Review the `getDb` function in `persistence.service.ts` to ensure the `konro` adapter path (`path.join(dbDir, 'transactions')`) is correctly handled by all service functions."
-            - "Port the `hasBeenProcessed(cwd, uuid)` function from `relaycode.old/src/core/state.ts` into `persistence.service.ts`. This function should query the database to check if a transaction UUID exists with a status of 'committed' or 'undone'."
-            - "Ensure the `deletePendingState` function correctly marks a transaction as 'undone' rather than physically deleting it, preserving the history of rolled-back operations, consistent with `relaycode.old`."
-            - "Add `readStateFile(cwd, uuid)` from `relaycode.old/src/core/state.ts` to `persistence.service.ts` for fetching a single committed transaction by its UUID."
-
-        - uuid: 'a9b8c7d6-e5f4-4a3b-2c1d-0e9f8a7b6c5d'
+            - "In `persistence.service.ts`, gut the existing content and replace it with a consolidated version of `relaycode.old/src/core/db.ts` (for KonroDB schema, setup, and type conversions) and `relaycode.old/src/core/state.ts` (for state management functions like `writePendingState`, `commitState`, `deletePendingState`, `hasBeenProcessed`, `readAllStateFiles`)."
+            - "Ensure all exported functions are part of the `PersistenceService` object."
+            - "Integrate `LoggerService` for logging warnings and errors, replacing direct `console` or `logger` calls from the old codebase."
+            - "Ensure all functions that interact with the filesystem accept an optional `cwd` parameter."
+        - uuid: '2d1e9f6f-8d7c-4e6a-8b6b-5c4d3e2b1a0b'
           status: 'todo'
-          name: '3. Align Transaction Service with Real Data'
+          name: '2. Refactor and Solidify Core Services'
           reason: |
-            The `TransactionService` is responsible for converting raw data from the persistence layer into the rich `Transaction` objects used by the UI. We need to ensure this mapping is accurate and handles different statuses correctly.
+            The existing `fs.service.ts`, `shell.service.ts`, and `config.service.ts` are stubs or partial implementations. They need to be aligned with the robust implementations from `relaycode.old` to handle real-world scenarios correctly.
           files:
-            - 'src/services/transaction.service.ts'
-            - 'src/types/domain.types.ts'
-          operations:
-            - "In `transaction.service.ts`, review and solidify the `mapKonroStatusToTuiStatus` function. Ensure it correctly maps `konro` statuses ('committed', 'undone') to the TUI's `TransactionStatus` enum values ('APPLIED', 'REJECTED')."
-            - "Verify that the `stateFileToTransaction` function correctly populates all fields of the `Transaction` type from the `StateFile` type, especially `message`, `prompt`, `reasoning`, and `operations`."
-            - "The placeholder diff generation logic in `stateFileToTransaction` will be kept for now to avoid scope creep, but ensure it produces a clear message indicating that historical diff viewing is not yet implemented for certain strategies."
-
-      context_files:
-        compact:
-          - 'src/services/config.service.ts'
-          - 'src/stores/config.store.ts'
-          - 'src/services/persistence.service.ts'
-          - 'src/services/transaction.service.ts'
-        medium:
-          - 'src/services/config.service.ts'
-          - 'src/stores/config.store.ts'
-          - 'src/services/persistence.service.ts'
-          - 'src/services/transaction.service.ts'
-          - 'relaycode.old/src/core/config.ts'
-          - 'relaycode.old/src/core/state.ts'
-          - 'relaycode.old/src/core/db.ts'
-          - 'src/types/config.types.ts'
-          - 'src/types/domain.types.ts'
-        extended:
-          - 'src/services/config.service.ts'
-          - 'src/stores/config.store.ts'
-          - 'src/services/persistence.service.ts'
-          - 'src/services/transaction.service.ts'
-          - 'relaycode.old/src/core/config.ts'
-          - 'relaycode.old/src/core/state.ts'
-          - 'relaycode.old/src/core/db.ts'
-          - 'src/types/config.types.ts'
-          - 'src/types/domain.types.ts'
-          - 'index.tsx'
-
-    - uuid: 'b2c1d0e9-f8a7-4b6c-5d4e-3f2a1b0c9d8e'
-      status: 'todo'
-      name: 'Part 2: Real Clipboard Processing and Transaction Creation'
-      reason: |
-        This part replaces the entire mock clipboard workflow. It's the primary user entry point for applying patches and must be connected to the real world. We will use `relaycode-core` for parsing and establish a standard process for converting a parsed LLM response into a new transaction object ready for processing.
-      steps:
-        - uuid: 'd9e8f7a6-b5c4-4a3b-2c1d-0e9f8a7b6c5d'
-          status: 'todo'
-          name: '1. Overhaul Clipboard Service for Real Parsing'
-          reason: |
-            The `ClipboardService` is currently a complete simulation. It needs to be refactored to read from the actual system clipboard and use the `parseLLMResponse` function from the `relaycode-core` library to validate and interpret the content.
-          files:
-            - 'src/services/clipboard.service.ts'
-            - 'src/stores/notification.store.ts'
-            - 'src/services/logger.service.ts'
-          operations:
-            - "In `clipboard.service.ts`, remove all mock data, including `MOCK_VALID_PATCH`, `MOCK_INVALID_TEXT`, and the `forceValidPatch` parameter from `processClipboardContent`."
-            - "Modify `processClipboardContent` to use `clipboardy.read()` to get the actual content from the system clipboard."
-            - "Import `parseLLMResponse` from `relaycode-core` and call it with the clipboard content."
-            - "If `parseLLMResponse` returns `null`, use `NotificationStore` to show an info notification (e.g., 'Clipboard content is not a valid patch.') and log it. The function should then terminate."
-            - "If `parseLLMResponse` returns a valid `ParsedLLMResponse` object, pass this object to a new transaction creation function (defined in the next step)."
-
-        - uuid: 'c8d7e6f5-a4b3-4a2b-1c0d-9e8f7a6b5c4d'
-          status: 'todo'
-          name: '2. Implement `createTransactionFromParsedResponse`'
-          reason: |
-            A structured, reliable method is needed to convert the output of `parseLLMResponse` into the TUI's internal `Transaction` data model. This function will act as a crucial adapter between the core parsing logic and the UI's state management.
-          files:
-            - 'src/services/transaction.service.ts'
             - 'src/services/fs.service.ts'
-            - 'src/types/domain.types.ts'
-          operations:
-            - "In `transaction.service.ts`, create a new exported function `createTransactionFromParsedResponse(parsedResponse: ParsedLLMResponse): Promise<Transaction>`."
-            - "This function will be responsible for creating the `FileItem[]` array. To do this, it must first get a list of all affected file paths from `parsedResponse.operations`."
-            - "Use `FileSystemService.createSnapshot` to read the original content of all affected files *before* any changes are made."
-            - "Use `applyOperationsCore` from `relaycode-core` in-memory to calculate the new file states."
-            - "Iterate through the operations and use `calculateLineChangesCore` to get the added/removed line counts for each file."
-            - "Construct a `FileItem` for each operation, populating `path`, `linesAdded`, `linesRemoved`, `type`, and `strategy`."
-            - "Map the fields from `parsedResponse.control` (like `uuid`, `gitCommitMsg`) and `reasoning` to the corresponding fields in the `Transaction` object. The transaction status must be initialized to 'PENDING'."
-            - "Return the fully constructed `Transaction` object."
-
-        - uuid: 'b7c6d5e4-9a3b-4a1b-0c9d-8e7f6a5b4c3d'
-          status: 'todo'
-          name: '3. Connect Clipboard Service to Application Flow'
-          reason: |
-            Once a valid patch is parsed and a transaction object is created, the `ClipboardService` needs to hand off control to the rest of the application to begin the processing and display the correct UI screen.
-          files:
-            - 'src/services/clipboard.service.ts'
-            - 'src/stores/transaction.store.ts'
-            - 'src/stores/review.store.ts'
-          operations:
-            - "In `clipboard.service.ts`, modify `processClipboardContent`."
-            - "After `parseLLMResponse` succeeds, call the new `TransactionService.createTransactionFromParsedResponse`."
-            - "With the returned `Transaction` object, first call `transactionStore.actions.addTransaction()` to add it to the global state."
-            - "Immediately after, call `reviewStore.actions.startProcessing(newTransaction.id)`. This will trigger the `ReviewProcessingScreen` and start the real patch application process, achieving the desired UX flow."
-
-      context_files:
-        compact:
-          - 'src/services/clipboard.service.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/stores/review.store.ts'
-        medium:
-          - 'src/services/clipboard.service.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/stores/review.store.ts'
-          - 'src/stores/transaction.store.ts'
-          - 'src/stores/notification.store.ts'
-          - 'src/types/domain.types.ts'
-        extended:
-          - 'src/services/clipboard.service.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/stores/review.store.ts'
-          - 'src/stores/transaction.store.ts'
-          - 'src/stores/notification.store.ts'
-          - 'src/types/domain.types.ts'
-          - 'relaycode-core' # (Conceptually, the LLM will need context of this package's exports)
-          - 'package.json'
-
-    - uuid: 'a3b2c1d0-e9f8-4a7b-6c5d-4e3f2a1b0c9d'
-      status: 'todo'
-      name: 'Part 3: Production-Ready Patch Application Engine'
-      reason: |
-        This is the core of the refactoring, where the simulated `PatchService.applyPatch` generator is replaced with a robust engine that performs real file system operations, executes configured scripts, and manages the transaction's lifecycle with proper state persistence and rollback capabilities.
-      steps:
-        - uuid: 'e6f5d4c3-b2a1-4a0b-9c8d-7e6f5d4c3b2a'
-          status: 'todo'
-          name: '1. Integrate Configuration into Patch Service'
-          reason: |
-            The patch application process must be configurable. The service needs to read from the newly created config store to determine which scripts to run (linter, pre/post commands) and what the validation thresholds are.
-          files:
-            - 'src/services/patch.service.ts'
-            - 'src/stores/config.store.ts'
-            - 'src/services/persistence.service.ts'
-          operations:
-            - "Modify the `applyPatch` function signature in `patch.service.ts` to accept the loaded `Config` object as an argument."
-            - "In `review.store.ts`, when calling `ReviewService.startPatchApplicationProcess`, retrieve the config from the `configStore` and pass it down the call chain to `applyPatch`."
-            - "Inside `applyPatch`, before any operations, check for `projectId` mismatch between the config and the parsed response. If they don't match, log a warning and abort."
-            - "Call `PersistenceService.hasBeenProcessed(uuid)` to check for duplicate transactions. If already processed, log and abort."
-
-        - uuid: 'd5e4c3b2-a1b0-4a9b-8c7d-6e5f4d3c2b1a'
-          status: 'todo'
-          name: '2. Implement Real Script Execution'
-          reason: |
-            The placeholders for pre/post commands and the linter need to be replaced with actual shell command execution. This makes the tool extensible and allows it to integrate into users' existing development workflows.
-          files:
-            - 'src/services/patch.service.ts'
             - 'src/services/shell.service.ts'
-            - 'src/constants/review.constants.ts'
+            - 'src/services/config.service.ts'
+            - 'src/stores/config.store.ts'
           operations:
-            - "In `applyPatch`, identify the `pre-command` step. Read `config.patch.scripts.pre`. If the command exists, execute it using `ShellService.executeShellCommand`."
-            - "If the pre-command fails (non-zero exit code), throw an error to trigger the rollback mechanism. Do not proceed."
-            - "Identify the `post-command` step. Read `config.patch.scripts.post`. Execute it using `ShellService.executeShellCommand`. If it fails, throw an error to trigger a rollback."
-            - "Identify the `linter` step. Read `config.patch.linter.command`. Execute it using `ShellService.getErrorCount`. The result (number of errors) should be stored in the `scriptResults` array."
-            - "Update `INITIAL_APPLY_STEPS` in `review.constants.ts` to include a `pre-command` step at the beginning."
-
-        - uuid: 'c4d3b2a1-b0c9-4a8b-7c6d-5e4f3d2c1b0a'
+            - "In `fs.service.ts`, ensure the implementations of `readFileContent`, `writeFileContent`, `deleteFile`, `renameFile`, etc., are robust and mirror the logic in `relaycode.old/src/utils/fs.ts`."
+            - "In `fs.service.ts`, add `applyFileSystemChanges` to handle the physical application of operations (writes, deletes, renames), centralizing logic from `relaycode.old/src/core/transaction.ts`."
+            - "In `shell.service.ts`, verify the implementation of `executeShellCommand` and `getErrorCount` against `relaycode.old/src/utils/shell.ts`."
+            - "In `config.service.ts`, add a `getDefaultConfig` function, adapted from `relaycode.old/src/core/config.ts`, to provide a fallback configuration."
+            - "In `config.store.ts`, update `initializeConfig` to handle the case where a config file is not found, potentially by using `getDefaultConfig` or setting a null state gracefully."
+        - uuid: '3e2f0a7a-7c6b-4d5b-7a5a-4b3d2e1a0b9c'
           status: 'todo'
-          name: '3. Implement Atomic State and Filesystem Management'
+          name: '3. Refactor TransactionService for Real Data Transformation'
           reason: |
-            Patch application must be an atomic operation. Either it succeeds completely, or it fails and leaves the filesystem and state database exactly as they were before it started. This requires careful use of the persistence and file system services.
+            The current `TransactionService` is a placeholder. This step will implement the real logic for adapting the persisted `StateFile` format to the TUI's `Transaction` domain type, and for creating new transactions from parsed LLM responses.
           files:
-            - 'src/services/patch.service.ts'
-            - 'src/services/persistence.service.ts'
-            - 'src/services/fs.service.ts'
+            - 'src/services/transaction.service.ts'
           operations:
-            - "In `applyPatch`, immediately after taking the initial file snapshot, construct a `StateFile` object (the `relaycode-core` type)."
-            - "Call `PersistenceService.writePendingState(stateFile)` to record that a transaction is in progress."
-            - "Wrap the core logic (applying filesystem changes, running scripts) in a `try...catch` block."
-            - "If the `try` block completes successfully, call `PersistenceService.commitState(uuid)` at the very end to finalize the transaction."
-            - "In the `catch` block (which catches user cancellations, script failures, etc.), implement the rollback logic: "
-            - "  1. Call `FileSystemService.restoreSnapshot(snapshot)` to revert all file changes."
-            - "  2. Call `PersistenceService.deletePendingState(uuid)` to mark the transaction as 'undone'."
-
+            - "In `transaction.service.ts`, refactor the `stateFileToTransaction` function to correctly convert a `StateFile` from `PersistenceService` into a `Transaction` object. This involves using `relaycode-core`'s `applyOperationsCore` and `calculateLineChanges` to compute diffs, stats, and file items in memory."
+            - "Refactor `createTransactionFromParsedResponse` to take a `ParsedLLMResponse` and generate a complete `Transaction` object. This includes creating a file snapshot using `FileSystemService` and calculating stats."
+            - "Ensure `getAllTransactions` correctly uses `PersistenceService.readAllStateFiles` and maps the results using `stateFileToTransaction`."
       context_files:
         compact:
-          - 'src/services/patch.service.ts'
           - 'src/services/persistence.service.ts'
-          - 'src/services/shell.service.ts'
+          - 'src/services/transaction.service.ts'
           - 'src/services/fs.service.ts'
+          - 'src/services/shell.service.ts'
+          - 'src/services/config.service.ts'
         medium:
-          - 'src/services/patch.service.ts'
           - 'src/services/persistence.service.ts'
-          - 'src/services/shell.service.ts'
+          - 'src/services/transaction.service.ts'
           - 'src/services/fs.service.ts'
-          - 'src/stores/review.store.ts'
+          - 'src/services/shell.service.ts'
+          - 'src/services/config.service.ts'
           - 'src/stores/config.store.ts'
+          - 'relaycode.old/src/core/db.ts'
+          - 'relaycode.old/src/core/state.ts'
           - 'relaycode.old/src/core/transaction.ts'
         extended:
-          - 'src/services/patch.service.ts'
           - 'src/services/persistence.service.ts'
-          - 'src/services/shell.service.ts'
+          - 'src/services/transaction.service.ts'
           - 'src/services/fs.service.ts'
-          - 'src/stores/review.store.ts'
+          - 'src/services/shell.service.ts'
+          - 'src/services/config.service.ts'
           - 'src/stores/config.store.ts'
+          - 'src/types/domain.types.ts'
+          - 'relaycode.old/src/core/db.ts'
+          - 'relaycode.old/src/core/state.ts'
           - 'relaycode.old/src/core/transaction.ts'
           - 'relaycode.old/src/utils/fs.ts'
           - 'relaycode.old/src/utils/shell.ts'
-
-    - uuid: '9a8b7c6d-5e4f-4d3c-2b1a-0b9c8d7e6f5d'
+    - uuid: 'b4c5d6e7-f890-1234-5678-90abcdef1234'
       status: 'todo'
-      name: 'Part 4: Align Initialization with Production Services'
+      name: 'Part 2: Implement Real Patch Application Logic'
       reason: |
-        The `init` command is the user's first experience. It must be updated to generate configuration files that are compatible with the new, production-ready services and use the definitive `PromptService` for generating system prompts.
+        The core of the refactor is replacing the simulated patch application process. This part introduces a `PatchService` that orchestrates the real, multi-step process of applying a patch to the filesystem, providing real-time feedback to the UI. It also rewires the stores to use this service.
       steps:
-        - uuid: 'f8a7b6c5-d4e3-4c2b-1a0b-9c8d7e6f5d4c'
+        - uuid: '4f3a1b8b-6b5a-4c4b-6a4a-3b2d1e0b9c8d'
           status: 'todo'
-          name: '1. Refactor Prompt Service'
+          name: '1. Refactor PatchService with Real Implementation'
           reason: |
-            The system prompt is crucial for interacting with the LLM. Its generation should not rely on hardcoded defaults but should reflect the actual project configuration. A centralized service ensures consistency.
+            The existing `PatchService` is a placeholder. It needs to be replaced with the main `applyPatch` async generator, which handles the entire lifecycle of applying a transaction, including running scripts, snapshotting, filesystem changes, and rolling back on failure.
           files:
-            - 'src/services/prompt.service.ts'
-            - 'src/types/config.types.ts'
+            - 'src/services/patch.service.ts'
           operations:
-            - "Modify `getSystemPrompt` in `prompt.service.ts`. Instead of using an internal `getDefaultConfig`, change its signature to `getSystemPrompt(projectId: string, config: Config): string`."
-            - "Update the logic inside `getSystemPrompt` to use the passed-in `config` object to determine the `preferredStrategy` and file change limits, making the generated prompt accurate for the current project."
-            - "Remove the now-redundant `getDefaultConfig` from `prompt.service.ts`."
-
-        - uuid: 'e7f6d5c4-b3a2-4b1a-0b9c-8d7e6f5d4c3b'
+            - "In `patch.service.ts`, refactor the `applyPatch` async generator. This function's structure will mirror the logic in `relaycode.old/src/core/transaction.ts`'s `_processPatch` function."
+            - "Use `PersistenceService` to check if a transaction `uuid` has been processed."
+            - "Use `ShellService` to run `pre` and `post` command scripts from the config."
+            - "Use `FileSystemService` to `createSnapshot`, and `PersistenceService` to `writePendingState`."
+            - "Use `relaycode-core/applyOperationsCore` for in-memory calculations, then `FileSystemService.applyFileSystemChanges` to write to disk."
+            - "Use `ShellService` to run the linter and get an error count."
+            - "On any failure, orchestrate a rollback: use `FileSystemService.restoreSnapshot` and `PersistenceService.deletePendingState` (which marks as 'undone')."
+            - "`yield` `ApplyUpdate` objects at each stage to inform the UI of progress (e.g., `{ type: 'UPDATE_STEP', ... }`)."
+            - "`return` a `SimulationResult` object containing the final status, file review states, and any script results."
+        - uuid: '5a4b2c9c-5a4b-4b3b-5a3a-2b1d0e9c8d7e'
           status: 'todo'
-          name: '2. Update Init Service Logic'
+          name: '2. Rewire Stores to Use Real Services'
           reason: |
-            The `init` service creates the initial `relay.config.json`. This file must conform to the structure defined in `src/types/config.types.ts` so it can be correctly parsed by the new `ConfigService`.
+            The `TransactionStore` and `ReviewStore` currently rely on mock data and services. They must be updated to use the new `TransactionService` and `PatchService` to reflect real application state.
           files:
-            - 'src/services/init.service.ts'
-            - 'src/services/prompt.service.ts'
-            - 'src/services/clipboard.service.ts'
-            - 'src/stores/config.store.ts'
+            - 'src/stores/transaction.store.ts'
+            - 'src/stores/review.store.ts'
           operations:
-            - "In `init.service.ts`, inside `resumeInitializationProcess`, locate the `defaultConfig` object that is written to `relay.config.json`."
-            - "Update this object's structure to match the `Config` interface in `src/types/config.types.ts`. Specifically, change `linter` to be an object `{ command: '', maxErrors: 0 }` and nest `pre` and `post` commands under a `scripts` object."
-            - "Modify the call to `getSystemPrompt`. It should now pass the `defaultConfig` object created in the previous step to `PromptService.getSystemPrompt`."
-            - "Update `ClipboardService.copySystemPrompt` to get the current config from `config.store` and pass it to `PromptService.getSystemPrompt`, ensuring that copying the prompt at any time reflects the current configuration."
-            - "At the end of a successful `init` run, call `config.store.actions.initializeConfig()` to load the newly created config into the application state immediately."
-
+            - "In `transaction.store.ts`, replace the call to the mock service in `loadTransactions` with `TransactionService.getAllTransactions`."
+            - "In `review.store.ts`, completely refactor the `startProcessing` action."
+            - "Inside `startProcessing`, call the now-real `PatchService.applyPatch` generator."
+            - "Iterate through the generator, processing the `yield`ed `ApplyUpdate` objects to update the store's `applySteps` state in real-time."
+            - "When the generator is `done`, take its return value (`SimulationResult`) and use it to set the final `patchStatus`, `fileReviewStates`, and update the transaction with `scriptResults`."
+            - "Update the `approve` action in `review.store.ts` to call `PersistenceService.commitState`."
       context_files:
         compact:
-          - 'src/services/init.service.ts'
-          - 'src/services/prompt.service.ts'
-          - 'src/services/clipboard.service.ts'
+          - 'src/services/patch.service.ts'
+          - 'src/stores/review.store.ts'
+          - 'src/stores/transaction.store.ts'
+          - 'src/services/transaction.service.ts'
+          - 'src/services/persistence.service.ts'
         medium:
-          - 'src/services/init.service.ts'
-          - 'src/services/prompt.service.ts'
-          - 'src/services/clipboard.service.ts'
-          - 'src/types/config.types.ts'
-          - 'src/stores/config.store.ts'
-          - 'relaycode.old/src/commands/init.ts'
+          - 'src/services/patch.service.ts'
+          - 'src/stores/review.store.ts'
+          - 'src/stores/transaction.store.ts'
+          - 'src/services/transaction.service.ts'
+          - 'src/services/persistence.service.ts'
+          - 'src/services/fs.service.ts'
+          - 'src/services/shell.service.ts'
+          - 'relaycode.old/src/core/transaction.ts'
         extended:
-          - 'src/services/init.service.ts'
-          - 'src/services/prompt.service.ts'
-          - 'src/services/clipboard.service.ts'
+          - 'src/services/patch.service.ts'
+          - 'src/stores/review.store.ts'
+          - 'src/stores/transaction.store.ts'
+          - 'src/services/transaction.service.ts'
+          - 'src/services/persistence.service.ts'
+          - 'src/services/fs.service.ts'
+          - 'src/services/shell.service.ts'
+          - 'relaycode.old/src/core/transaction.ts'
+          - 'src/types/domain.types.ts'
           - 'src/types/config.types.ts'
-          - 'src/stores/config.store.ts'
-          - 'relaycode.old/src/commands/init.ts'
-          - 'relaycode.old/src/core/prompt-generator.ts'
-          - 'src/components/InitializationScreen.tsx'
-
+    - uuid: 'c7d8e9f0-a1b2-3456-7890-bcdef1234567'
+      status: 'todo'
+      name: 'Part 3: Final Integration and Cleanup'
+      reason: |
+        With the core backend logic in place, this part focuses on integrating the remaining services, removing all traces of mock data, and ensuring the application starts and runs correctly with the new, real backend.
+      steps:
+        - uuid: '6b5c3d0d-4b3a-4a2b-4a2a-1a0e9c8d7e6f'
+          status: 'todo'
+          name: '1. Refactor Clipboard and Review Services'
+          reason: |
+            These services contain the last pieces of simulation logic. They need to be updated to use the new transaction creation and patch application flows.
+          files:
+            - 'src/services/clipboard.service.ts'
+            - 'src/services/review.service.ts'
+            - 'src/services/copy.service.ts'
+          operations:
+            - "In `clipboard.service.ts`, update `processClipboardContent` to use `TransactionService.createTransactionFromParsedResponse` to build a new transaction."
+            - "After creating the transaction, it should be added to `TransactionStore` and then kick off the real application flow by calling `useReviewStore.getState().actions.startProcessing(newTransaction.id)`."
+            - "In `review.service.ts`, remove the mock `startPatchApplicationProcess` generator and other simulation helpers like `runBulkReapply`. Its real logic is now in `PatchService` and `review.store.ts`."
+            - "Update `performHandoff` in `review.service.ts` to use `PersistenceService` to update the transaction status."
+            - "In `copy.service.ts`, replace any mocked `getData` functions (e.g., for YAML output) with calls to `PersistenceService` to fetch the real `StateFile`."
+        - uuid: '7c6d4e1e-3a2b-491a-3919-09f8e7d6c5b4'
+          status: 'todo'
+          name: '2. Remove Mock Data and Update Entrypoint'
+          reason: |
+            To complete the transition, all mock data files must be deleted, and the application's entry point (`index.tsx`) must be updated to reflect the new, real data flows, especially for debug flags.
+          files:
+            - 'src/data/mocks.ts'
+            - 'index.tsx'
+          operations:
+            - "Delete the file `src/data/mocks.ts`."
+            - "Update `index.tsx` to remove any imports from `mocks.ts`."
+            - "Review and update the `debug-screen` commands. For example, `'ReviewScreen'` can no longer just load mock data; it will need to start with a real transaction from disk or trigger the processing flow to arrive at that state."
+      context_files:
+        compact:
+          - 'src/services/clipboard.service.ts'
+          - 'src/services/review.service.ts'
+          - 'src/services/copy.service.ts'
+          - 'index.tsx'
+        medium:
+          - 'src/services/clipboard.service.ts'
+          - 'src/services/review.service.ts'
+          - 'src/services/copy.service.ts'
+          - 'index.tsx'
+          - 'src/data/mocks.ts'
+          - 'src/services/transaction.service.ts'
+          - 'src/stores/review.store.ts'
+        extended:
+          - 'src/services/clipboard.service.ts'
+          - 'src/services/review.service.ts'
+          - 'src/services/copy.service.ts'
+          - 'index.tsx'
+          - 'src/data/mocks.ts'
+          - 'src/services/transaction.service.ts'
+          - 'src/stores/review.store.ts'
+          - 'src/stores/transaction.store.ts'
   conclusion: |
-    Upon successful completion of this master plan, the `relaycode-tui` application will have evolved from a UI prototype into a functional and robust tool. The backend will be entirely driven by real logic, eliminating all simulations and mock data. The core patch application workflow will be atomic, configurable, and persistent, providing a reliable user experience.
+    Upon completion of this refactoring plan, the relaycode-tui application will have a fully functional, production-ready backend. All simulated data and logic will be replaced with real filesystem interactions, state persistence, and process execution, driven by a robust service layer.
 
-    The integration with `relaycode-core` for parsing, combined with proven logic adapted from the original CLI, ensures that the TUI is not just a visual wrapper but a powerful, production-ready development assistant. This refactoring lays a solid foundation for future features, such as watching for file changes, advanced git integration, and a more interactive AI repair loop, all built upon a stable and predictable backend architecture.
+    The new architecture, inspired by `relaycode.old` but evolved for the TUI's needs, will provide a stable and extensible foundation. The separation of concerns between services, stores, and UI components will enhance maintainability and testability. Most importantly, the user experience will be elevated from a simulation to a powerful, real-world tool for code modification, with no regressions from the prototyped UI.
   context_files:
     compact:
-      - 'src/services/patch.service.ts'
-      - 'src/services/clipboard.service.ts'
-      - 'src/services/persistence.service.ts'
-      - 'src/services/config.service.ts'
       - 'src/stores/review.store.ts'
+      - 'src/services/patch.service.ts'
+      - 'src/services/persistence.service.ts'
+      - 'src/services/transaction.service.ts'
+      - 'relaycode.old/src/core/transaction.ts'
     medium:
-      - 'src/services/patch.service.ts'
-      - 'src/services/clipboard.service.ts'
-      - 'src/services/persistence.service.ts'
-      - 'src/services/config.service.ts'
       - 'src/stores/review.store.ts'
-      - 'relaycode.old/src/core/transaction.ts'
-      - 'relaycode.old/src/commands/watch.ts'
-    extended:
       - 'src/services/patch.service.ts'
-      - 'src/services/clipboard.service.ts'
       - 'src/services/persistence.service.ts'
-      - 'src/services/config.service.ts'
-      - 'src/stores/review.store.ts'
+      - 'src/services/transaction.service.ts'
+      - 'src/services/fs.service.ts'
+      - 'src/services/shell.service.ts'
       - 'relaycode.old/src/core/transaction.ts'
-      - 'relaycode.old/src/commands/watch.ts'
-      - 'relaycode.old/src/core/config.ts'
       - 'relaycode.old/src/core/state.ts'
-      - 'src/types/domain.types.ts'
-      - 'src/types/config.types.ts'
-
+      - 'relaycode.old/src/core/db.ts'
+    extended:
+      - 'src/stores/review.store.ts'
+      - 'src/services/patch.service.ts'
+      - 'src/services/persistence.service.ts'
+      - 'src/services/transaction.service.ts'
+      - 'src/services/fs.service.ts'
+      - 'src/services/shell.service.ts'
+      - 'src/services/clipboard.service.ts'
+      - 'src/services/config.service.ts'
+      - 'src/stores/transaction.store.ts'
+      - 'relaycode.old/src/core/transaction.ts'
+      - 'relaycode.old/src/core/state.ts'
+      - 'relaycode.old/src/core/db.ts'
+      - 'relaycode.old/src/utils/fs.ts'
+      - 'relaycode.old/src/utils/shell.ts'
 ```

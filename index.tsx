@@ -20,6 +20,16 @@ const main = async () => {
         const screenName = args[1].replace(/\.tsx$/, '');
         const { actions: appActions } = useAppStore.getState();
 
+        // Helper for debug screens that need a transaction
+        const getFirstTransactionId = (): string | undefined => {
+            const { transactions } = useTransactionStore.getState();
+            if (transactions.length === 0) {
+                process.stderr.write('No transactions found. Cannot open this debug screen.\n');
+                process.exit(1);
+            }
+            return transactions[0]?.id;
+        };
+
         switch (screenName) {
             case 'DashboardScreen':
                 appActions.showDashboardScreen();
@@ -28,18 +38,29 @@ const main = async () => {
                 useCommitStore.getState().actions.prepareCommitScreen();
                 appActions.showGitCommitScreen();
                 break;
-            case 'ReviewProcessingScreen':
-                useReviewStore.getState().actions.load('1'); // Tx '1' is failure case
-                useReviewStore.getState().actions.startProcessing('1');
+            case 'ReviewProcessingScreen': {
+                const txId = getFirstTransactionId();
+                if (txId) useReviewStore.getState().actions.startProcessing(txId);
                 break;
-            case 'ReviewScreen':
-                useReviewStore.getState().actions.load('1');
-                appActions.showReviewScreen();
+            }
+            case 'ReviewScreen': {
+                process.stderr.write('Debug screen "ReviewScreen" is deprecated. Use "ReviewProcessingScreen" to see the full flow.\n');
+                const txId = getFirstTransactionId();
+                if (txId) {
+                    // This will show a review screen with a transaction loaded but not yet processed.
+                    useReviewStore.getState().actions.load(txId);
+                    appActions.showReviewScreen();
+                }
                 break;
-            case 'TransactionDetailScreen':
-                useDetailStore.getState().actions.load('3');
-                appActions.showTransactionDetailScreen();
+            }
+            case 'TransactionDetailScreen': {
+                const txId = getFirstTransactionId();
+                if (txId) {
+                    useDetailStore.getState().actions.load(txId);
+                    appActions.showTransactionDetailScreen();
+                }
                 break;
+            }
             case 'TransactionHistoryScreen':
                 useHistoryStore.getState().actions.load();
                 appActions.showTransactionHistoryScreen();
@@ -67,10 +88,11 @@ const main = async () => {
             case 'SettingsScreen':
                 appActions.showSettingsScreen();
                 break;
-            case 'AiProcessingScreen':
-                useReviewStore.getState().actions.load('1'); // load failure case
-                useReviewStore.getState().actions.startAiAutoFix();
+            case 'AiProcessingScreen': {
+                process.stderr.write('Debug screen "AiProcessingScreen" requires a failed review state, which cannot be easily mocked anymore. Start with "ReviewProcessingScreen" and trigger a failure manually.\n');
+                process.exit(0);
                 break;
+            }
             default:
                 process.stderr.write(`Unknown debug screen: ${args[1]}\n`);
                 process.exit(1);

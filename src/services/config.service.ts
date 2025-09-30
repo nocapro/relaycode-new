@@ -6,6 +6,7 @@ import { ConfigSchema } from '../types/config.types';
 import { LoggerService } from './logger.service';
 
 const CONFIG_FILE_NAMES = ['relay.config.json', '.relayrc.json', 'relay.json'];
+const CONFIG_FILE_NAME_JSON = 'relay.config.json';
 
 const isEnoentError = (error: unknown): error is NodeJS.ErrnoException => {
   return (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -81,10 +82,25 @@ export const getDefaultConfig = async (cwd: string = process.cwd()): Promise<Con
     return ConfigSchema.parse({ projectId });
 };
 
+export const createConfig = async (projectId: string, cwd: string = process.cwd()): Promise<Config> => {
+
+  const defaultConfig = ConfigSchema.parse({ projectId });
+
+  const configContent = {
+    $schema: "https://relay.noca.pro/schema.json",
+    ...defaultConfig,
+  };
+
+  const configPath = path.join(cwd, CONFIG_FILE_NAME_JSON);
+  await fs.writeFile(configPath, JSON.stringify(configContent, null, 2));
+
+  return configContent as Config;
+};
 
 export const ConfigService = {
   findConfigPath,
   loadConfig,
   getDefaultConfig,
   getProjectId,
+  createConfig,
 };
