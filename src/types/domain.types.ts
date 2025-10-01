@@ -6,7 +6,7 @@ import type { FileOperation } from 'relaycode-core';
 export type FileChangeType = 'MOD' | 'ADD' | 'DEL' | 'REN';
 
 /** The review status of a file within a transaction. */
-export type FileReviewStatus = 'FAILED' | 'APPROVED' | 'REJECTED' | 'AWAITING' | 'RE_APPLYING';
+export type FileReviewStatus = 'FAILED' | 'APPROVED' | 'REJECTED' | 'PENDING' | 'AWAITING' | 'RE_APPLYING';
 
 /** The result of a script execution. */
 export interface ScriptResult {

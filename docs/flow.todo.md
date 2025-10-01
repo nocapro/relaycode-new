@@ -8,7 +8,7 @@ so this relaycode-new should be the same as relaycode.old but not with atomic ro
 
 currently, on parse llm response, the transaction is not yet applied but in review screen user see check mark per file like no failed apply
 
-the apply process should be able to monitor by user via review processing screen
+the apply process should be able to monitor by user via review processing screen but current is the processing screen so fast user cannot enjoy the step by step animations
 
 ===
 

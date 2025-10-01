@@ -13,6 +13,7 @@ export const FILE_STATUS_UI = {
     APPROVED: { icon: '[✓]', color: 'green' },
     REJECTED: { icon: '[✗]', color: 'red' },
     FAILED: { icon: '[!]', color: 'red' },
+    PENDING: { icon: '[?]', color: 'yellow' },
     AWAITING: { icon: '[●]', color: 'yellow' },
     RE_APPLYING: { icon: '[●]', color: 'cyan' },
 } as const;

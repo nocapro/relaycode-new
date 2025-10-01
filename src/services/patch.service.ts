@@ -39,6 +39,7 @@ export async function* applyPatch(
     const preCommand = config.patch.scripts.pre;
     if (preCommand) {
         yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'active' } };
+        await new Promise(resolve => setTimeout(resolve, 800)); // Give user time to see the step
         if (useReviewStore.getState().isSkipping) {
             yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'skipped', details: 'Skipped by user' } };
             useReviewStore.getState().actions.resetSkip();
@@ -53,6 +54,8 @@ export async function* applyPatch(
             yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'done' } };
         }
     } else {
+        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'active' } };
+        await new Promise(resolve => setTimeout(resolve, 500));
         yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'done', details: 'No command configured' } };
     }
 
@@ -60,6 +63,7 @@ export async function* applyPatch(
 
     try { // 1. Take Snapshot
         yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'active' } };
+        await new Promise(resolve => setTimeout(resolve, 600));
         snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
         yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'done' } };
     } catch (error) {
@@ -83,6 +87,7 @@ export async function* applyPatch(
 
     // 2. Apply in-memory
     yield { type: 'UPDATE_STEP', payload: { id: 'memory', status: 'active' } };
+    await new Promise(resolve => setTimeout(resolve, 800));
     const originalFiles = new Map<string, string | null>();
     affectedFilePaths.forEach(p => originalFiles.set(p, snapshot[p] ?? null));
     const result = await applyOperationsCore(operations, originalFiles);
@@ -97,17 +102,20 @@ export async function* applyPatch(
 
     for (const op of operations) {
         const opPath = op.type === 'rename' ? op.to : op.path;
+        await new Promise(resolve => setTimeout(resolve, 200)); // Small delay between each file
         yield { type: 'ADD_SUBSTEP', payload: { parentId: 'memory', substep: { id: opPath, title: `Applying to ${opPath}`, status: 'done' } } };
     }
+    await new Promise(resolve => setTimeout(resolve, 400));
     yield { type: 'UPDATE_STEP', payload: { id: 'memory', status: 'done' } };
     if (useReviewStore.getState().isCancelling) return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
 
     // 3. Write to Disk
     yield { type: 'UPDATE_STEP', payload: { id: 'disk', status: 'active' } };
+    await new Promise(resolve => setTimeout(resolve, 800));
     const diskFailures = await FileSystemService.applyFileSystemChanges(operations, originalFiles, newFileStates);
     const failedPaths = new Set(diskFailures.map(f => f.path));
 
-    transaction.files?.forEach(file => {
+    for (const file of transaction.files || []) {
         const match = transaction.operations?.find(op => (op.type === 'rename' ? op.to : op.path) === file.path);
         const originalPath = match?.type === 'rename' ? match.from : file.path;
 
@@ -115,10 +123,17 @@ export async function* applyPatch(
             const failure = diskFailures.find(f => f.path === file.path || f.path === originalPath);
             fileReviewStates.set(file.id, { status: 'FAILED', error: failure?.error || 'Disk write failed' });
         } else {
+            // Files are applied to disk and default to approved (kept)
+            // User can toggle to rejected if they want to revert specific files
             fileReviewStates.set(file.id, { status: 'APPROVED' });
         }
-    });
+        // Add substeps for each file being written to disk
+        const opPath = match?.type === 'rename' ? match.to : file.path;
+        yield { type: 'ADD_SUBSTEP', payload: { parentId: 'disk', substep: { id: file.id, title: `Writing ${opPath}`, status: failedPaths.has(file.path) || failedPaths.has(originalPath) ? 'failed' : 'done' } } };
+        await new Promise(resolve => setTimeout(resolve, 150)); // Small delay between each file write
+    }
 
+    await new Promise(resolve => setTimeout(resolve, 400));
     if (diskFailures.length > 0) {
         yield { type: 'UPDATE_STEP', payload: { id: 'disk', status: 'failed', details: `${diskFailures.length} file(s) failed to write` } };
     } else {
@@ -131,6 +146,7 @@ export async function* applyPatch(
     const postCommand = config.patch.scripts.post;
     if (postCommand) {
         yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'active' } };
+        await new Promise(resolve => setTimeout(resolve, 600));
         if (useReviewStore.getState().isSkipping) {
             yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'skipped', details: 'Skipped by user' } };
             useReviewStore.getState().actions.resetSkip();
@@ -145,6 +161,8 @@ export async function* applyPatch(
             yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: stepStatus, details } };
         }
     } else {
+        yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'active' } };
+        await new Promise(resolve => setTimeout(resolve, 400));
         yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'done', details: 'No command configured' } };
     }
     if (useReviewStore.getState().isCancelling) return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
@@ -153,12 +171,15 @@ export async function* applyPatch(
     const linterCommand = config.patch.linter;
     if (linterCommand.command) {
         yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'active' } };
+        await new Promise(resolve => setTimeout(resolve, 600));
         const startTime = Date.now();
         const errorCount = await ShellService.getErrorCount(linterCommand.command);
         const duration = (Date.now() - startTime) / 1000;
         scriptResults.push({ command: linterCommand.command, success: errorCount === 0, duration, summary: `${errorCount} error(s) found`, output: `Linter found ${errorCount} problems.` });
         yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: `${errorCount} error(s) found` } };
     } else {
+        yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'active' } };
+        await new Promise(resolve => setTimeout(resolve, 400));
         yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: 'No command configured' } };
     }
 

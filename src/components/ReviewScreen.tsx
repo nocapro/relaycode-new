@@ -52,6 +52,16 @@ const FileItemRow = ({ file, reviewState, isFocused }: {
         );
     }
 
+    if (reviewState.status === 'PENDING') {
+        return (
+            <Box>
+                <Text {...colorProps}>
+                    {prefix}<Text color={ui.color}>{ui.icon} PENDING {file.path}</Text>
+                </Text>
+            </Box>
+        );
+    }
+
     if (reviewState.status === 'RE_APPLYING') {
         return (
              <Box>

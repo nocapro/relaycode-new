@@ -1,5 +1,5 @@
 {
-  "name": "relaycode-new",
+  "name": "relaycode-tui",
   "module": "index.tsx",
   "type": "module",
   "private": true,

@@ -505,7 +505,15 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         const newStates = new Map(state.fileReviewStates);
         const current = newStates.get(fileId);
         if (current) {
-          const newStatus: FileReviewStatus = current.status === 'APPROVED' ? 'REJECTED' : 'APPROVED';
+          let newStatus: FileReviewStatus;
+          if (current.status === 'APPROVED') {
+            newStatus = 'REJECTED';
+          } else if (current.status === 'REJECTED') {
+            newStatus = 'APPROVED';
+          } else {
+            // PENDING, FAILED, AWAITING, RE_APPLYING all become APPROVED on first toggle
+            newStatus = 'APPROVED';
+          }
           newStates.set(fileId, { status: newStatus, error: undefined, details: undefined });
         }
         return { fileReviewStates: newStates };
