@@ -150,15 +150,21 @@ const applyFileSystemChanges = async (
   originalFiles: Map<string, string | null>,
   newFileStates: Map<string, string | null>,
   cwd = process.cwd(),
-): Promise<void> => {
+): Promise<{ path: string; error: string }[]> => {
+  const failures: { path: string; error: string }[] = [];
+
   // To correctly handle renames, we process rename operations first.
   const renameOps = operations.filter((op): op is Extract<FileOperation, {type: 'rename'}> => op.type === 'rename');
   for (const op of renameOps) {
-    await renameFile(op.from, op.to, cwd);
+    try {
+      await renameFile(op.from, op.to, cwd);
+    } catch (e) {
+      failures.push({ path: op.from, error: getErrorMessage(e) });
+    }
   }
 
   // Apply writes and deletes, which can be done in parallel.
-  const fsPromises: Promise<void>[] = [];
+  const fsPromises: { path: string; promise: Promise<void> }[] = [];
   const allPaths = new Set([...originalFiles.keys(), ...newFileStates.keys()]);
   const renamedFromPaths = new Set(renameOps.map(op => op.from));
 
@@ -170,13 +176,23 @@ const applyFileSystemChanges = async (
 
     if (oldContent !== newContent) {
         if (newContent == null) { // == null checks for both null and undefined
-            fsPromises.push(deleteFile(path, cwd));
+            fsPromises.push({ path, promise: deleteFile(path, cwd) });
         } else {
-            fsPromises.push(writeFileContent(path, newContent, cwd));
+            fsPromises.push({ path, promise: writeFileContent(path, newContent, cwd) });
         }
     }
   }
-  await Promise.all(fsPromises);
+
+  const results = await Promise.allSettled(fsPromises.map(p => p.promise));
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') {
+        failures.push({
+            path: fsPromises[index]!.path,
+            error: getErrorMessage(result.reason),
+        });
+    }
+  });
+  return failures;
 };
 
 export const FileSystemService = {

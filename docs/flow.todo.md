@@ -1,3 +1,25 @@
+
+
+===
+
+just like relaycode.old.. the concept is direct transaction applyment on disk then user decide to revert or approve.
+
+so this relaycode-new should be the same as relaycode.old but not with atomic rollbacks on failure.
+
+currently, on parse llm response, the transaction is not yet applied but in review screen user see check mark per file like no failed apply
+
+the apply process should be able to monitor by user via review processing screen
+
+===
+
+- review processing screen to fast, user cannot enjoy the step by step animations
+- review screen: user cannot see the diff by D/Ent
+- review screen:
+
+
+===
+
+
 current relaycode-tui project UI has been approved as prototyping simulation
 
 so lets make the program backend production ready, no mock, no simulation, all real. all without causing UI regression. start review screens from review processing screen, review screen, user actions like approve reject copy etc up to going back to dashboard seeing the event stream

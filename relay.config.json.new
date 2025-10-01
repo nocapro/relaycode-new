@@ -1,0 +1,32 @@
+{
+  "$schema": "https://relay.noca.pro/schema.json",
+  "projectId": "relaycode-new",
+  "watcher": {
+    "clipboardPollInterval": 2000,
+    "preferredStrategy": "auto",
+    "enableBulkProcessing": false,
+    "bulkSize": 5,
+    "bulkTimeout": 30000
+  },
+  "git": {
+    "autoCommit": false,
+    "autoGitBranch": {
+      "enabled": false,
+      "prefix": "relay/",
+      "pattern": "gitCommitMsg"
+    }
+  },
+  "patch": {
+    "minFileChanges": 0,
+    "maxFileChanges": 10,
+    "linter": {
+      "command": "",
+      "maxErrors": 0
+    },
+    "scripts": {
+      "pre": "",
+      "post": ""
+    },
+    "autoApprove": false
+  }
+}
