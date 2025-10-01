@@ -142,18 +142,18 @@ const ReviewScreen = () => {
     if (!transaction) {
         return <Text>Loading review...</Text>;
     }
-    const { hash, message, prompt = '', reasoning = '' } = transaction;
+    const { hash, message = '', prompt = '', reasoning = '' } = transaction;
+    const firstLineOfMessage = message.split('\n')[0];
 
     const renderBody = () => {
         if (bodyView === REVIEW_BODY_VIEWS.NONE) return null;
 
         if (bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE) {
-            const messageText = message || '';
             return (
                 <Box flexDirection="column">
                     <ContentView
                         title="COMMIT MESSAGE"
-                        content={messageText}
+                        content={message}
                         scrollIndex={contentScrollIndex}
                         maxHeight={Math.max(1, availableBodyHeight)}
                     />
@@ -162,12 +162,11 @@ const ReviewScreen = () => {
         }
 
         if (bodyView === REVIEW_BODY_VIEWS.PROMPT) {
-            const promptText = prompt || '';
             return (
                 <Box flexDirection="column">
                     <ContentView
                         title="PROMPT"
-                        content={promptText}
+                        content={prompt}
                         scrollIndex={contentScrollIndex}
                         maxHeight={Math.max(1, availableBodyHeight)}
                     />
@@ -176,14 +175,13 @@ const ReviewScreen = () => {
         }
 
         if (bodyView === REVIEW_BODY_VIEWS.REASONING) {
-            const reasoningText = reasoning || '';
-            const reasoningLinesCount = reasoningText.split('\n').length;
+            const reasoningLinesCount = reasoning.split('\n').length;
             const visibleLinesCount = 10;
             return (
                 <Box flexDirection="column">
                     <ContentView
                         title="REASONING"
-                        content={reasoningText}
+                        content={reasoning}
                         scrollIndex={contentScrollIndex}
                         maxHeight={Math.max(1, availableBodyHeight)}
                     />
@@ -372,7 +370,7 @@ const ReviewScreen = () => {
             {/* Navigator Section */}
             <Box flexDirection="column" marginY={1}>
                 <Box flexDirection="column">
-                    <Text>{hash} · {message}</Text>
+                    <Text>{hash} · {firstLineOfMessage}</Text>
                     <Box>
                         <Text>
                             (<Text color="green">+{totalLinesAdded}</Text>/<Text color="red">-{totalLinesRemoved}</Text>)
@@ -392,17 +390,17 @@ const ReviewScreen = () => {
                     <Text color={navigableItems[selectedItemIndex]?.type === 'commit_message' ? 'cyan' : undefined}>
                         {navigableItems[selectedItemIndex]?.type === 'commit_message' ? '> ' : '  '}
                         (M)essage {bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE ? '▾' : '▸'}{' '}
-                        {(message || '').substring(0, 50)}...
+                        {firstLineOfMessage.substring(0, 50)}...
                     </Text>
                     <Text color={navigableItems[selectedItemIndex]?.type === 'prompt' ? 'cyan' : undefined}>
                         {navigableItems[selectedItemIndex]?.type === 'prompt' ? '> ' : '  '}
-                        (P)rompt ▸ {(prompt || '').substring(0, 50)}...
+                        (P)rompt ▸ {prompt.substring(0, 50)}...
                     </Text>
                     <Text color={navigableItems[selectedItemIndex]?.type === 'reasoning' ? 'cyan' : undefined}>
                         {navigableItems[selectedItemIndex]?.type === 'reasoning' ? '> ' : '  '}
-                        (R)easoning ({(reasoning || '').split('\n\n').length} steps){' '}
+                        (R)easoning ({reasoning.split('\n\n').length} steps){' '}
                         {bodyView === REVIEW_BODY_VIEWS.REASONING ? '▾' : '▸'}{' '}
-                        {((reasoning || '').split('\n')[0] ?? '').substring(0, 40)}...
+                        {(reasoning.split('\n')[0] ?? '').substring(0, 40)}...
                     </Text>
                 </Box>
             </Box>

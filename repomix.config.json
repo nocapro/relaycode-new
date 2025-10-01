@@ -28,7 +28,7 @@
     "eslint.config.js",
     "tsconfig.json",
     "index.tsx",
-    // "src",
+    // "src"
     // "relaycode.old/src"
     // "relaycode.old/packages/relaycode-core/src",
     // "docs/relaycode-tui/splash-screen.readme.md",
@@ -44,25 +44,17 @@
     // "docs/relaycode-tui/reason-screen.readme.md"
     // "docs/relaycode-tui/git-commit-screen.readme.md",
     // "docs/relaycode-tui/transaction-detail-screen.readme.md",
-    // "docs/relaycode-tui/transaction-history-screen.readme.md"
-    "src/services/clipboard.service.ts",
-    "src/stores/review.store.ts",
-    "src/services/patch.service.ts",
-    "src/components/ReviewProcessingScreen.tsx",
-    "src/hooks/useReviewProcessingScreen.tsx",
+    // "docs/relaycode-tui/transaction-history-screen.readme.md",
     "src/components/ReviewScreen.tsx",
     "src/hooks/useReviewScreen.tsx",
-    "src/services/persistence.service.ts",
-    "src/constants/review.constants.ts",
-    "src/services/fs.service.ts",
+    "src/stores/review.store.ts",
+    "src/components/layout/ScreenLayout.tsx",
+    "src/components/ContentView.tsx",
     "src/stores/transaction.store.ts",
-    "src/stores/app.store.ts",
-    "src/services/transaction.service.ts",
     "src/types/domain.types.ts",
-    "relaycode.old/src/core/transaction.ts",
-    "relaycode.old/src/core/state.ts",
-    "relaycode.old/src/commands/revert.ts",
-    "relaycode.old/src/commands/watch.ts"
+    "src/constants/review.constants.ts",
+    "src/hooks/useContentViewport.ts",
+    "src/hooks/useListNavigator.ts"
   ],
   "ignore": {
     "useGitignore": true,

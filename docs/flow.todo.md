@@ -1,6 +1,6 @@
 
 
-===
+=== DONE
 
 just like relaycode.old.. the concept is direct transaction applyment on disk then user decide to revert or approve.
 
@@ -12,10 +12,7 @@ the apply process should be able to monitor by user via review processing screen
 
 ===
 
-- review processing screen to fast, user cannot enjoy the step by step animations
-- review screen: user cannot see the diff by D/Ent
-- review screen:
-
+- review screen: user cannot see the diff by D/Ent, and git message in header should be truncated at one liner
 
 ===
 

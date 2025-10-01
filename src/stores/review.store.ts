@@ -132,10 +132,6 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     },
     setSelectedItemIndex: (index) => set({ selectedItemIndex: index }),
     toggleBodyView: (view) => set(state => {
-      const transactionId = useViewStore.getState().selectedTransactionId;
-      const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
-      const files = tx?.files || [];
-      if (view === 'diff' && state.selectedItemIndex >= files.length) return {};
       return {
         bodyView: state.bodyView === view ? REVIEW_BODY_VIEWS.NONE : view,
       };

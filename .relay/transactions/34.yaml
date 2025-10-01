@@ -1,0 +1,1241 @@
+uuid: 4a9f3b79-5b72-4d2d-9865-c71c4c9540a9
+projectId: relaycode-new
+createdAt: '2025-10-01T03:56:07.325Z'
+approved: false
+gitCommitMsg: |-
+  fix(review): correct diff view toggle and truncate header message
+  - Fixes a bug in the review store where an incorrect check prevented the
+    diff view from being displayed for file items. The redundant check was
+    removed from the `toggleBodyView` action.
+
+  - Truncates the commit message in the ReviewScreen header to a single
+    line for a cleaner UI. Also updated the navigation list summary to use
+    the truncated message.
+promptSummary: >-
+  The user wants to fix the diff view not showing up and truncate the commit
+  message in the ReviewScreen header.
+reasoning:
+  - >-
+    This request addresses two issues in the review screen: enabling the diff
+    view and truncating the commit message in the header.
+  - '### 1. Fixing the Diff View'
+  - >-
+    The diff view was not appearing when pressing 'D' or 'Enter' on a file item.
+    This was due to a faulty check within the `toggleBodyView` action in
+    `src/stores/review.store.ts`. The logic incorrectly compared the
+    `selectedItemIndex` from the navigable list (which includes non-file items
+    like 'Prompt' and 'Reasoning') with the raw count of files. This check was
+    both incorrect and redundant, as the UI component already verifies that a
+    file is selected before attempting to show a diff.
+  - >-
+    I will remove this incorrect check from `review.store.ts`, allowing the diff
+    view to be toggled correctly.
+  - '### 2. Truncating the Commit Message'
+  - >-
+    The review screen header displayed the full, potentially multi-line, commit
+    message, which cluttered the UI. To improve this, I'm modifying
+    `src/components/ReviewScreen.tsx` to:
+  - 1.  Extract only the first line of the commit message.
+  - 2.  Display this single-line version in the header.
+  - >-
+    3.  Use this truncated version in the main navigation list summary for
+    consistency.
+  - >-
+    This change ensures a cleaner and more predictable header layout. While
+    making this change, I also added a default value for the `message` prop,
+    which allowed for the removal of several redundant `|| ''` checks, resulting
+    in cleaner code.
+operations:
+  - type: write
+    path: src/stores/review.store.ts
+    content: >+
+      --- src/stores/review.store.ts
+
+      +++ src/stores/review.store.ts
+
+      @@ -149,11 +149,6 @@
+           },
+           setSelectedItemIndex: (index) => set({ selectedItemIndex: index }),
+           toggleBodyView: (view) => set(state => {
+      -      const transactionId =
+      useViewStore.getState().selectedTransactionId;
+
+      -      const tx = useTransactionStore.getState().transactions.find(t =>
+      t.id === transactionId);
+
+      -      const files = tx?.files || [];
+
+      -      if (view === 'diff' && state.selectedItemIndex >= files.length)
+      return {};
+             return {
+               bodyView: state.bodyView === view ? REVIEW_BODY_VIEWS.NONE : view,
+             };
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/components/ReviewScreen.tsx
+    content: >+
+      --- src/components/ReviewScreen.tsx
+
+      +++ src/components/ReviewScreen.tsx
+
+      @@ -155,51 +155,42 @@
+           if (!transaction) {
+               return <Text>Loading review...</Text>;
+           }
+      -    const { hash, message, prompt = '', reasoning = '' } = transaction;
+
+      +    const { hash, message = '', prompt = '', reasoning = '' } =
+      transaction;
+
+      +    const firstLineOfMessage = message.split('\n')[0];
+       
+           const renderBody = () => {
+               if (bodyView === REVIEW_BODY_VIEWS.NONE) return null;
+       
+               if (bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE) {
+      -            const messageText = message || '';
+                   return (
+                       <Box flexDirection="column">
+                           <ContentView
+                               title="COMMIT MESSAGE"
+      -                        content={messageText}
+
+      +                        content={message}
+                               scrollIndex={contentScrollIndex}
+                               maxHeight={Math.max(1, availableBodyHeight)}
+                           />
+                       </Box>
+                   );
+               }
+       
+               if (bodyView === REVIEW_BODY_VIEWS.PROMPT) {
+      -            const promptText = prompt || '';
+                   return (
+                       <Box flexDirection="column">
+                           <ContentView
+                               title="PROMPT"
+      -                        content={promptText}
+
+      +                        content={prompt}
+                               scrollIndex={contentScrollIndex}
+                               maxHeight={Math.max(1, availableBodyHeight)}
+                           />
+                       </Box>
+                   );
+               }
+       
+               if (bodyView === REVIEW_BODY_VIEWS.REASONING) {
+      -            const reasoningText = reasoning || '';
+
+      -            const reasoningLinesCount = reasoningText.split('\n').length;
+
+      +            const reasoningLinesCount = reasoning.split('\n').length;
+                   const visibleLinesCount = 10;
+                   return (
+                       <Box flexDirection="column">
+                           <ContentView
+                               title="REASONING"
+      -                        content={reasoningText}
+
+      +                        content={reasoning}
+                               scrollIndex={contentScrollIndex}
+                               maxHeight={Math.max(1, availableBodyHeight)}
+                           />
+      @@ -370,7 +361,7 @@
+                   {/* Navigator Section */}
+                   <Box flexDirection="column" marginY={1}>
+                       <Box flexDirection="column">
+      -                    <Text>{hash} · {message}</Text>
+
+      +                    <Text>{hash} · {firstLineOfMessage}</Text>
+                           <Box>
+                               <Text>
+                                   (<Text color="green">+{totalLinesAdded}</Text>/<Text color="red">-{totalLinesRemoved}</Text>)
+      @@ -387,17 +378,17 @@
+                       <Box flexDirection="column" marginTop={1}>
+                           <Text color={navigableItems[selectedItemIndex]?.type === 'commit_message' ? 'cyan' : undefined}>
+                               {navigableItems[selectedItemIndex]?.type === 'commit_message' ? '> ' : '  '}
+      -                        (M)essage {bodyView ===
+      REVIEW_BODY_VIEWS.COMMIT_MESSAGE ? '▾' : '▸'}{' '}
+
+      -                        {(message || '').substring(0, 50)}...
+
+      +                        (M)essage {bodyView ===
+      REVIEW_BODY_VIEWS.COMMIT_MESSAGE ? '▾' : '▸'}{' '}
+
+      +                        {firstLineOfMessage.substring(0, 50)}...
+                           </Text>
+                           <Text color={navigableItems[selectedItemIndex]?.type === 'prompt' ? 'cyan' : undefined}>
+                               {navigableItems[selectedItemIndex]?.type === 'prompt' ? '> ' : '  '}
+      -                        (P)rompt ▸ {(prompt || '').substring(0, 50)}...
+
+      +                        (P)rompt ▸ {prompt.substring(0, 50)}...
+                           </Text>
+                           <Text color={navigableItems[selectedItemIndex]?.type === 'reasoning' ? 'cyan' : undefined}>
+                               {navigableItems[selectedItemIndex]?.type === 'reasoning' ? '> ' : '  '}
+      -                        (R)easoning ({(reasoning ||
+      '').split('\n\n').length} steps){' '}
+
+      +                        (R)easoning ({reasoning.split('\n\n').length}
+      steps){' '}
+                               {bodyView === REVIEW_BODY_VIEWS.REASONING ? '▾' : '▸'}{' '}
+      -                        {((reasoning || '').split('\n')[0] ??
+      '').substring(0, 40)}...
+
+      +                        {(reasoning.split('\n')[0] ?? '').substring(0,
+      40)}...
+                           </Text>
+                       </Box>
+                   </Box>
+
+    patchStrategy: standard-diff
+snapshot:
+  src/stores/review.store.ts: >
+    import { create } from 'zustand';
+
+    import { useAppStore } from './app.store';
+
+    import { useTransactionStore } from './transaction.store';
+
+    import { useViewStore } from './view.store';
+
+    import { AiService } from '../services/ai.service';
+
+    import { FileSystemService } from '../services/fs.service';
+
+    import { PatchService } from '../services/patch.service';
+
+    import { PersistenceService } from '../services/persistence.service';
+
+    import { useConfigStore } from './config.store';
+
+    import { ReviewService } from '../services/review.service';
+
+    import { INITIAL_APPLY_STEPS, PATCH_STATUS, REVIEW_BODY_VIEWS,
+    BULK_INSTRUCT_OPTIONS, BULK_REPAIR_OPTIONS, INITIAL_AI_PROCESSING_STEPS }
+    from '../constants/review.constants';
+
+    import type { FileReviewStatus, ScriptResult } from '../types/domain.types';
+
+
+    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve,
+    ms));
+
+
+    export interface ApplyStep {
+      id: string;
+      title: string;
+      status: 'pending' | 'active' | 'done' | 'failed' | 'skipped';
+      details?: string;
+      substeps?: ApplyStep[];
+      startTime?: number;
+      duration?: number;
+    }
+
+
+    export type ReviewBodyView = (typeof REVIEW_BODY_VIEWS)[keyof typeof
+    REVIEW_BODY_VIEWS];
+
+    export type PatchStatus = (typeof PATCH_STATUS)[keyof typeof PATCH_STATUS];
+
+    export type ApplyUpdate =
+      | { type: 'UPDATE_STEP'; payload: { id: string; status: ApplyStep['status']; duration?: number; details?: string } }
+      | { type: 'ADD_SUBSTEP'; payload: { parentId: string; substep: Omit<ApplyStep, 'substeps'> } }
+      | { type: 'UPDATE_SUBSTEP'; payload: { parentId: string; substepId: string; status: ApplyStep['status']; title?: string } };
+
+    export interface SimulationResult {
+      patchStatus: PatchStatus;
+      fileReviewStates: Map<string, { status: FileReviewStatus; error?: string }>;
+      scriptResults?: ScriptResult[];
+    }
+
+
+    interface ReviewState {
+      patchStatus: PatchStatus;
+      applySteps: ApplyStep[];
+      selectedItemIndex: number;
+      bodyView: ReviewBodyView;
+      scriptErrorIndex: number;
+      processingStartTime: number | null;
+      fileReviewStates: Map<string, { status: FileReviewStatus; error?: string; details?: string }>;
+
+      selectedBulkRepairOptionIndex: number;
+      selectedBulkInstructOptionIndex: number;
+      isCancelling: boolean;
+      isSkipping: boolean;
+
+      // AI auto-repair state
+      aiProcessingSteps: ApplyStep[];
+      aiProcessingStartTime: number | null;
+
+      actions: {
+        load: (transactionId: string, initialState?: Partial<Pick<ReviewState, 'bodyView' | 'selectedBulkRepairOptionIndex'>>) => void;
+        setSelectedItemIndex: (index: number) => void;
+        toggleBodyView: (view: Extract<
+          ReviewBodyView, 'prompt' | 'bulk_instruct' | 'commit_message' |
+          'diff' | 'reasoning' | 'script_output' | 'bulk_repair' | 'confirm_handoff'
+        >) => void;
+        setBodyView: (view: ReviewBodyView) => void;
+        approve: () => Promise<void>;
+        rejectTransaction: () => Promise<void>;
+        startProcessing: (transactionId: string) => void;
+        tryRepairFile: (fileId: string) => void;
+        showBulkRepair: () => void;
+        executeBulkRepairOption: (option: number) => Promise<void>;
+        skipCurrentStep: () => void;
+        resetSkip: () => void;
+        tryInstruct: (fileId: string) => void;
+        cancelProcessing: () => void;
+        startAiAutoFix: () => void;
+        showBulkInstruct: () => void;
+        executeBulkInstructOption: (option: number) => Promise<void>;
+        confirmHandoff: () => void;
+        navigateScriptErrorUp: () => void;
+        navigateScriptErrorDown: () => void;
+        updateApplyStep: (id: string, status: ApplyStep['status'], details?: string) => void;
+        addApplySubstep: (parentId: string, substep: Omit<ApplyStep, 'substeps'>) => void;
+        updateApplySubstep: (parentId: string, substepId: string, status: ApplyStep['status'], title?: string) => void;
+        updateAiProcessingStep: (id: string, status: ApplyStep['status'], details?: string) => void;
+        addAiProcessingSubstep: (parentId: string, substep: Omit<ApplyStep, 'substeps'>) => void;
+        updateAiProcessingSubstep: (parentId: string, substepId: string, status: ApplyStep['status'], title?: string) => void;
+        updateFileReviewStatus: (fileId: string, status: FileReviewStatus, error?: string, details?: string) => void;
+        toggleFileApproval: (fileId: string) => void;
+        rejectAllFiles: () => void;
+        navigateBulkRepairUp: () => void;
+        navigateBulkRepairDown: () => void;
+        navigateBulkInstructUp: () => void;
+        navigateBulkInstructDown: () => void;
+      };
+    }
+
+
+    export const useReviewStore = create<ReviewState>((set, get) => ({
+      patchStatus: PATCH_STATUS.SUCCESS,
+      applySteps: INITIAL_APPLY_STEPS,
+      selectedItemIndex: 0,
+      bodyView: REVIEW_BODY_VIEWS.NONE,
+      scriptErrorIndex: 0,
+      processingStartTime: null,
+      fileReviewStates: new Map(),
+      selectedBulkRepairOptionIndex: 0,
+      selectedBulkInstructOptionIndex: 0,
+      isCancelling: false,
+      isSkipping: false,
+      aiProcessingSteps: [],
+      aiProcessingStartTime: null,
+
+      actions: {
+        load: (transactionId, initialState) => {
+          const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+          if (!transaction) return;
+
+          // This action now simply selects the transaction and resets the review state.
+          // The actual review state (file statuses, etc.) is populated by `startProcessing`.
+          useViewStore.getState().actions.setSelectedTransactionId(transaction.id);
+          set({
+            patchStatus: PATCH_STATUS.SUCCESS, // Default to success, will be updated by processing
+            fileReviewStates: new Map(),
+            processingStartTime: null,
+            selectedItemIndex: 0,
+            bodyView: initialState?.bodyView ?? REVIEW_BODY_VIEWS.NONE,
+            scriptErrorIndex: 0,
+            applySteps: JSON.parse(JSON.stringify(INITIAL_APPLY_STEPS)),
+            selectedBulkRepairOptionIndex: 0,
+            selectedBulkInstructOptionIndex: 0,
+            ...initialState,
+          });
+        },
+        setSelectedItemIndex: (index) => set({ selectedItemIndex: index }),
+        toggleBodyView: (view) => set(state => {
+          const transactionId = useViewStore.getState().selectedTransactionId;
+          const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+          const files = tx?.files || [];
+          if (view === 'diff' && state.selectedItemIndex >= files.length) return {};
+          return {
+            bodyView: state.bodyView === view ? REVIEW_BODY_VIEWS.NONE : view,
+          };
+        }),
+        setBodyView: (view) => set({ bodyView: view }),
+        approve: async () => {
+          const { selectedTransactionId } = useViewStore.getState();
+          if (selectedTransactionId) {
+            await PersistenceService.commitState(selectedTransactionId);
+            useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'APPLIED');
+            useAppStore.getState().actions.showDashboardScreen();
+          }
+        },
+        rejectTransaction: async () => {
+          const { selectedTransactionId } = useViewStore.getState();
+          if (selectedTransactionId) {
+            // In a real app, you'd show a spinner here
+            const pendingTx = await PersistenceService.readTransactionByUuid(selectedTransactionId);
+            if (pendingTx && pendingTx.snapshot) {
+              await FileSystemService.restoreSnapshot(pendingTx.snapshot);
+            }
+            await PersistenceService.deletePendingState(selectedTransactionId);
+            useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'REJECTED');
+            useAppStore.getState().actions.showDashboardScreen();
+          }
+        },
+        startProcessing: async (transactionId) => {
+          const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+          if (!transaction) return;
+
+          const { config } = useConfigStore.getState();
+          if (!config) {
+            // This should not happen if init logic is correct, but as a safeguard:
+            // TODO: use notification store to show error
+            get().actions.updateApplyStep('pre-command', 'failed', 'Configuration not loaded.');
+            return;
+          }
+
+          const { showReviewProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
+          const { updateApplyStep, addApplySubstep, updateApplySubstep } = get().actions;
+          const { updateTransaction } = useTransactionStore.getState().actions;
+
+          useViewStore.getState().actions.setSelectedTransactionId(transaction.id);
+          set({
+            applySteps: JSON.parse(JSON.stringify(INITIAL_APPLY_STEPS)),
+            processingStartTime: Date.now(),
+            isCancelling: false,
+            isSkipping: false,
+            fileReviewStates: new Map(), // Clear previous states
+          });
+
+          showReviewProcessingScreen();
+          const simulationGenerator = PatchService.applyPatch(transaction, config);
+          let simulationResult: SimulationResult;
+
+          // Manually iterate to get the return value from the async generator
+          const iterator = simulationGenerator[Symbol.asyncIterator]();
+          while (true) {
+            const { value, done } = await iterator.next();
+            if (done) {
+              simulationResult = value as SimulationResult;
+              break;
+            }
+            const update = value;
+            if (update.type === 'UPDATE_STEP') {
+              updateApplyStep(update.payload.id, update.payload.status, update.payload.details);
+            } else if (update.type === 'ADD_SUBSTEP') {
+              addApplySubstep(update.payload.parentId, update.payload.substep);
+            } else if (update.type === 'UPDATE_SUBSTEP') {
+              updateApplySubstep(update.payload.parentId, update.payload.substepId, update.payload.status, update.payload.title);
+            }
+          }
+
+          // await sleep(1000); // UI delay removed for now
+          set({
+            processingStartTime: null,
+            fileReviewStates: simulationResult.fileReviewStates,
+            patchStatus: simulationResult.patchStatus,
+          });
+          if (simulationResult.scriptResults) {
+            updateTransaction(transactionId, { scripts: simulationResult.scriptResults });
+          }
+          showReviewScreen();
+        },
+        tryRepairFile: (fileId) => {
+          const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+          const { fileReviewStates } = get();
+          if (!selectedTransactionId) return;
+          const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+          const file = tx?.files?.find(f => f.id === fileId);
+          if (!file) return;
+
+          const { status, error } = fileReviewStates.get(file.id) || {};
+          if (status !== 'FAILED') return;
+
+          ReviewService.tryRepairFile(file, error);
+          get().actions.updateFileReviewStatus(file.id, 'AWAITING');
+        },
+        tryInstruct: (fileId) => {
+          const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+          const { fileReviewStates } = get();
+          if (!selectedTransactionId) return;
+          const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+          const file = tx?.files?.find(f => f.id === fileId);
+          if (!tx || !file) return;
+
+          const { status } = fileReviewStates.get(file.id) || {};
+          if (status !== 'REJECTED') return;
+
+          ReviewService.tryInstructFile(file, tx);
+          get().actions.updateFileReviewStatus(file.id, 'AWAITING', undefined, 'Instruction prompt copied!');
+        },
+        showBulkInstruct: () => get().actions.setBodyView('bulk_instruct'),
+        cancelProcessing: () => set({ isCancelling: true }),
+        startAiAutoFix: async () => {
+          const { selectedTransactionId } = useViewStore.getState();
+          const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+          if (!tx || !tx.files) return;
+
+          const failedFiles = tx.files.filter(f => get().fileReviewStates.get(f.id)?.status === 'FAILED');
+          if (failedFiles.length === 0) return;
+
+          const { showAiProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
+          const { updateAiProcessingStep, addAiProcessingSubstep, updateAiProcessingSubstep } = get().actions;
+
+          set({
+            bodyView: REVIEW_BODY_VIEWS.NONE,
+            aiProcessingSteps: JSON.parse(JSON.stringify(INITIAL_AI_PROCESSING_STEPS)),
+            aiProcessingStartTime: Date.now(),
+          });
+
+          showAiProcessingScreen();
+
+          const autoFixGenerator = AiService.runAutoFix(failedFiles, tx);
+
+          const iterator = autoFixGenerator[Symbol.asyncIterator]();
+          while (true) {
+            const { value, done } = await iterator.next();
+            if (done) {
+              break;
+            }
+            const update = value;
+            if (update.type === 'UPDATE_STEP') {
+              updateAiProcessingStep(update.payload.id, update.payload.status, update.payload.details);
+            } else if (update.type === 'ADD_SUBSTEP') {
+              addAiProcessingSubstep(update.payload.parentId, update.payload.substep);
+            } else if (update.type === 'UPDATE_SUBSTEP') {
+              updateAiProcessingSubstep(update.payload.parentId, update.payload.substepId, update.payload.status, update.payload.title);
+            }
+          }
+
+          await sleep(1500); // Give user time to see final state
+          set({ aiProcessingStartTime: null });
+          showReviewScreen();
+        },
+        skipCurrentStep: () => set({ isSkipping: true }),
+        resetSkip: () => set({ isSkipping: false }),
+        executeBulkInstructOption: async (option) => {
+          const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+          const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+          if (!tx?.files) return;
+
+          const rejectedFiles = tx.files.filter(
+            f => get().fileReviewStates.get(f.id)?.status === 'REJECTED',
+          );
+          if (rejectedFiles.length === 0) {
+            set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+            return;
+          }
+
+          switch (option) {
+            case 1:
+              ReviewService.generateBulkInstructPrompt(rejectedFiles, tx);
+              set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+              break;
+            case 2:
+              get().actions.setBodyView('confirm_handoff');
+              break;
+            case 3:
+              rejectedFiles.forEach(file => {
+                get().actions.updateFileReviewStatus(file.id, 'APPROVED');
+              });
+              set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+              break;
+            case 5:
+              get().actions.startAiAutoFix();
+              break;
+            default:
+              set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+          }
+        },
+
+        showBulkRepair: () => get().actions.toggleBodyView('bulk_repair'),
+        executeBulkRepairOption: async (option) => {
+          const selectedTransactionId = useViewStore.getState().selectedTransactionId;
+          const tx = useTransactionStore.getState().transactions.find(t => t.id === selectedTransactionId);
+          if (!tx?.files) return;
+
+          const failedFiles = tx.files.filter(
+            f => get().fileReviewStates.get(f.id)?.status === 'FAILED',
+          );
+          if (failedFiles.length === 0) {
+            set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+            return;
+          }
+
+          switch (option) {
+            case 1:
+              ReviewService.generateBulkRepairPrompt(failedFiles);
+              set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+              break;
+            case 2: // Re-apply - This was a mock and doesn't have a real-world equivalent.
+              // Re-applying a failed patch will just fail again. This option is now a no-op.
+              set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+              break;
+            case 3:
+              get().actions.setBodyView('confirm_handoff');
+              break;
+            case 4:
+              failedFiles.forEach(file => {
+                get().actions.updateFileReviewStatus(file.id, 'REJECTED');
+              });
+              set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+              break;
+            case 5: // AI Auto-repair
+              get().actions.startAiAutoFix();
+              break;
+            default:
+              set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+          }
+        },
+        confirmHandoff: () => {
+          const transactionId = useViewStore.getState().selectedTransactionId;
+          const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+          if (!tx?.files) return;
+          const { fileReviewStates } = get();
+          ReviewService.generateHandoffPrompt(tx, fileReviewStates);
+          ReviewService.performHandoff(tx.hash);
+        },
+        navigateScriptErrorUp: () => set(state => ({ scriptErrorIndex: Math.max(0, state.scriptErrorIndex - 1) })),
+        navigateScriptErrorDown: () => set(state => {
+          const transactionId = useViewStore.getState().selectedTransactionId;
+          const tx = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+          if (!tx?.scripts || !tx?.files) return {};
+          const selectedScript = tx.scripts[state.selectedItemIndex - tx.files.length];
+          if (selectedScript?.output) {
+            const errorLines = selectedScript.output
+              .split('\n')
+              .filter(line => line.includes('Error') || line.includes('Warning'));
+            return { scriptErrorIndex: Math.min(errorLines.length - 1, state.scriptErrorIndex + 1) };
+          }
+          return {};
+        }),
+        updateApplyStep: (id, status, details) => {
+          set(state => {
+            const newSteps = state.applySteps.map(s => {
+              if (s.id === id) {
+                const newStep: ApplyStep = { ...s, status };
+                if (status === 'active') {
+                  newStep.startTime = Date.now();
+                } else if ((status === 'done' || status === 'failed' || status === 'skipped') && s.startTime) {
+                  newStep.duration = (Date.now() - s.startTime) / 1000;
+                }
+                if (details !== undefined) newStep.details = details;
+                return newStep;
+              }
+              return s;
+            });
+            return { applySteps: newSteps };
+          });
+        },
+        updateApplySubstep: (parentId, substepId, status, title) => {
+          set(state => ({
+            applySteps: state.applySteps.map(s => {
+              if (s.id === parentId && s.substeps) {
+                const newSubsteps = s.substeps.map(sub => {
+                  if (sub.id === substepId) {
+                    const newSub: ApplyStep = { ...sub, status };
+                    if (status === 'active') {
+                      newSub.startTime = Date.now();
+                    } else if ((status === 'done' || status === 'failed') && sub.startTime) {
+                      newSub.duration = (Date.now() - sub.startTime) / 1000;
+                    }
+                    if (title) newSub.title = title;
+                    return newSub;
+                  }
+                  return sub;
+                });
+                return { ...s, substeps: newSubsteps };
+              }
+              return s;
+            }),
+          }));
+        },
+        addApplySubstep: (parentId, substep) => {
+          set(state => ({
+            applySteps: state.applySteps.map(s => {
+              if (s.id === parentId) {
+                const newSubsteps = [...(s.substeps || []), substep as ApplyStep];
+                return { ...s, substeps: newSubsteps };
+              }
+              return s;
+            }),
+          }));
+        },
+        updateAiProcessingStep: (id, status, details) => {
+          set(state => {
+            const newSteps = state.aiProcessingSteps.map(s => {
+              if (s.id === id) {
+                const newStep: ApplyStep = { ...s, status };
+                if (status === 'active') {
+                  newStep.startTime = Date.now();
+                } else if ((status === 'done' || status === 'failed' || status === 'skipped') && s.startTime) {
+                  newStep.duration = (Date.now() - s.startTime) / 1000;
+                }
+                if (details !== undefined) newStep.details = details;
+                return newStep;
+              }
+              return s;
+            });
+            return { aiProcessingSteps: newSteps };
+          });
+        },
+        updateAiProcessingSubstep: (parentId, substepId, status, title) => {
+          set(state => ({
+            aiProcessingSteps: state.aiProcessingSteps.map(s => {
+              if (s.id === parentId && s.substeps) {
+                const newSubsteps = s.substeps.map(sub => {
+                  if (sub.id === substepId) {
+                    const newSub: ApplyStep = { ...sub, status };
+                    if (status === 'active') {
+                      newSub.startTime = Date.now();
+                    } else if ((status === 'done' || status === 'failed') && sub.startTime) {
+                      newSub.duration = (Date.now() - sub.startTime) / 1000;
+                    }
+                    if (title) newSub.title = title;
+                    return newSub;
+                  }
+                  return sub;
+                });
+                return { ...s, substeps: newSubsteps };
+              }
+              return s;
+            }),
+          }));
+        },
+        addAiProcessingSubstep: (parentId, substep) => {
+          set(state => ({
+            aiProcessingSteps: state.aiProcessingSteps.map(s => {
+              if (s.id === parentId) {
+                const newSubsteps = [...(s.substeps || []), substep as ApplyStep];
+                return { ...s, substeps: newSubsteps };
+              }
+              return s;
+            }),
+          }));
+        },
+        updateFileReviewStatus: (fileId, status, error, details) => {
+          set(state => {
+            const newStates = new Map(state.fileReviewStates);
+            newStates.set(fileId, { status, error, details });
+            return { fileReviewStates: newStates };
+          });
+        },
+        toggleFileApproval: (fileId) => {
+          set(state => {
+            const newStates = new Map(state.fileReviewStates);
+            const current = newStates.get(fileId);
+            if (current) {
+              let newStatus: FileReviewStatus;
+              if (current.status === 'APPROVED') {
+                newStatus = 'REJECTED';
+              } else if (current.status === 'REJECTED') {
+                newStatus = 'APPROVED';
+              } else {
+                // PENDING, FAILED, AWAITING, RE_APPLYING all become APPROVED on first toggle
+                newStatus = 'APPROVED';
+              }
+              newStates.set(fileId, { status: newStatus, error: undefined, details: undefined });
+            }
+            return { fileReviewStates: newStates };
+          });
+        },
+        rejectAllFiles: () => {
+          set(state => {
+            const newStates = new Map(state.fileReviewStates);
+            for (const [fileId, reviewState] of newStates.entries()) {
+              if (reviewState.status === 'APPROVED') {
+                newStates.set(fileId, { status: 'REJECTED', error: undefined, details: undefined });
+              }
+            }
+            return { fileReviewStates: newStates };
+          });
+        },
+        navigateBulkRepairUp: () => set(state => ({
+          selectedBulkRepairOptionIndex: (state.selectedBulkRepairOptionIndex - 1 + BULK_REPAIR_OPTIONS.length) % BULK_REPAIR_OPTIONS.length,
+        })),
+        navigateBulkRepairDown: () => set(state => ({
+          selectedBulkRepairOptionIndex: (state.selectedBulkRepairOptionIndex + 1) % BULK_REPAIR_OPTIONS.length,
+        })),
+        navigateBulkInstructUp: () => set(state => ({
+          selectedBulkInstructOptionIndex: (state.selectedBulkInstructOptionIndex - 1 + BULK_INSTRUCT_OPTIONS.length) % BULK_INSTRUCT_OPTIONS.length,
+        })),
+        navigateBulkInstructDown: () => set(state => ({
+          selectedBulkInstructOptionIndex: (state.selectedBulkInstructOptionIndex + 1) % BULK_INSTRUCT_OPTIONS.length,
+        })),
+      },
+    }));
+  src/components/ReviewScreen.tsx: >-
+    import { Box, Text } from 'ink';
+
+    import ContentView from './ContentView';
+
+    import type { ScriptResult, FileItem, FileChangeType } from
+    '../types/domain.types';
+
+    import { useReviewScreen } from '../hooks/useReviewScreen';
+
+    import { REVIEW_BODY_VIEWS, REVIEW_FOOTER_ACTIONS, BULK_REPAIR_OPTIONS,
+    BULK_INSTRUCT_OPTIONS } from '../constants/review.constants';
+
+    import ActionFooter from './ActionFooter';
+
+    import { FILE_STATUS_UI } from '../constants/ui.constants';
+
+    import ScreenLayout from './layout/ScreenLayout';
+
+
+    // --- Sub-components ---
+
+
+    const FileItemRow = ({ file, reviewState, isFocused }: {
+        file: FileItem;
+        reviewState: { status: string; error?: string; details?: string };
+        isFocused: boolean;
+    }) => {
+        const ui = FILE_STATUS_UI[reviewState.status as keyof typeof FILE_STATUS_UI] || { icon: '[?]', color: 'gray' };
+
+        const typeColor = (type: FileChangeType) => {
+            switch (type) {
+                case 'ADD': return 'green';
+                case 'DEL': return 'red';
+                case 'REN': return 'yellow';
+                default: return 'white';
+            }
+        };
+
+        const diffStats = <Text>(+<Text color="green">{file.linesAdded}</Text>/-<Text color="red">{file.linesRemoved}</Text>)</Text>;
+        const strategy = file.strategy === 'standard-diff' ? 'diff' : file.strategy;
+        const prefix = isFocused ? '> ' : '  ';
+        const colorProps = isFocused ? { bold: true, color: 'cyan' } : {};
+
+        if (reviewState.status === 'FAILED') {
+            return (
+                <Box>
+                    <Text {...colorProps}>
+                        {prefix}<Text color={ui.color}>{ui.icon} FAILED {file.path}</Text>
+                        <Text color="red">    ({reviewState.error})</Text>
+                    </Text>
+                </Box>
+            );
+        }
+
+        if (reviewState.status === 'AWAITING') {
+            return (
+                <Box>
+                    <Text {...colorProps}>
+                        {prefix}<Text color={ui.color}>{ui.icon} AWAITING {file.path}</Text>
+                        <Text color="yellow">    ({reviewState.details})</Text>
+                    </Text>
+                </Box>
+            );
+        }
+
+        if (reviewState.status === 'PENDING') {
+            return (
+                <Box>
+                    <Text {...colorProps}>
+                        {prefix}<Text color={ui.color}>{ui.icon} PENDING {file.path}</Text>
+                    </Text>
+                </Box>
+            );
+        }
+
+        if (reviewState.status === 'RE_APPLYING') {
+            return (
+                 <Box>
+                    <Text {...colorProps}>
+                        {prefix}<Text color={ui.color}>{ui.icon} RE-APPLYING... {file.path}</Text>
+                        <Text color="cyan"> (using &apos;replace&apos; strategy)</Text>
+                    </Text>
+                </Box>
+            );
+        }
+
+        return (
+            <Box>
+                <Text {...colorProps}>
+                    {prefix}<Text color={ui.color}>{ui.icon}</Text> {file.type}{' '}
+                    <Text color={typeColor(file.type)}>{file.path}</Text>{' '}
+                    {diffStats} [{strategy}]
+                </Text>
+            </Box>
+        );
+    };
+
+
+    const ScriptItemRow = ({
+        script,
+        isSelected,
+        isExpanded,
+    }: {
+        script: ScriptResult;
+        isSelected: boolean;
+        isExpanded: boolean;
+    }) => {
+        const icon = script.success ? '✓' : '✗';
+        const iconColor = script.success ? 'green' : 'red';
+        const arrow = isExpanded ? '▾' : '▸';
+        const prefix = isSelected ? '> ' : '  ';
+        
+        // Extract script type from command (e.g., "bun run test" -> "Post-Command", "bun run lint" -> "Linter")
+        const scriptType = script.command.includes('test') ? 'Post-Command' : 
+                          script.command.includes('lint') ? 'Linter' : 
+                          'Script';
+
+        return (
+            <Box>
+                <Text bold={isSelected} color={isSelected ? 'cyan' : undefined}>
+                    {prefix}<Text color={iconColor}>{icon}</Text> {scriptType}: `{script.command}` ({script.duration}s) {arrow}{' '}
+                    {script.summary}
+                </Text>
+            </Box>
+        );
+    };
+
+
+    // --- Main Component ---
+
+
+    const ReviewScreen = () => {
+        const {
+            transaction,
+            files,
+            scripts = [],
+            patchStatus,
+            selectedItemIndex,
+            bodyView,
+            scriptErrorIndex,
+            fileReviewStates,
+            numFiles,
+            approvedFilesCount,
+            totalLinesAdded,
+            totalLinesRemoved,
+            selectedBulkRepairOptionIndex,
+            selectedBulkInstructOptionIndex,
+            navigableItems,
+            navigableItemsInView,
+            viewOffset,
+            contentScrollIndex,
+            availableBodyHeight,
+            hasRejectedFiles,
+        } = useReviewScreen();
+
+        if (!transaction) {
+            return <Text>Loading review...</Text>;
+        }
+        const { hash, message, prompt = '', reasoning = '' } = transaction;
+
+        const renderBody = () => {
+            if (bodyView === REVIEW_BODY_VIEWS.NONE) return null;
+
+            if (bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE) {
+                const messageText = message || '';
+                return (
+                    <Box flexDirection="column">
+                        <ContentView
+                            title="COMMIT MESSAGE"
+                            content={messageText}
+                            scrollIndex={contentScrollIndex}
+                            maxHeight={Math.max(1, availableBodyHeight)}
+                        />
+                    </Box>
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.PROMPT) {
+                const promptText = prompt || '';
+                return (
+                    <Box flexDirection="column">
+                        <ContentView
+                            title="PROMPT"
+                            content={promptText}
+                            scrollIndex={contentScrollIndex}
+                            maxHeight={Math.max(1, availableBodyHeight)}
+                        />
+                    </Box>
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.REASONING) {
+                const reasoningText = reasoning || '';
+                const reasoningLinesCount = reasoningText.split('\n').length;
+                const visibleLinesCount = 10;
+                return (
+                    <Box flexDirection="column">
+                        <ContentView
+                            title="REASONING"
+                            content={reasoningText}
+                            scrollIndex={contentScrollIndex}
+                            maxHeight={Math.max(1, availableBodyHeight)}
+                        />
+                        {reasoningLinesCount > visibleLinesCount && (
+                            <Text color="gray">
+                                Showing lines {contentScrollIndex + 1}-{Math.min(contentScrollIndex + visibleLinesCount, reasoningLinesCount)}{' '}
+                                of {reasoningLinesCount}
+                            </Text>
+                        )}
+                    </Box>
+                );
+            }
+            
+            if (bodyView === REVIEW_BODY_VIEWS.DIFF) {
+                const currentItem = navigableItems[selectedItemIndex];
+                const selectedFile = currentItem?.type === 'file' ? files.find(f => f.id === currentItem.id) : undefined;
+                if (!selectedFile) return null;
+                return (
+                    <ContentView
+                        title={`DIFF: ${selectedFile.path}`}
+                        content={selectedFile.diff}
+                        highlight="diff"
+                        isExpanded={true}
+                        scrollIndex={contentScrollIndex}
+                    />
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.SCRIPT_OUTPUT) {
+                 const currentItem = navigableItems[selectedItemIndex];
+                 const scriptItems = navigableItems.filter((i): i is { type: 'script'; id: string } => i.type === 'script');
+                 const scriptIndex = currentItem?.type === 'script'
+                    ? scriptItems.findIndex(i => i.id === currentItem.id)
+                    : -1;
+                 const selectedScript = scripts[scriptIndex] || null;
+                 if (!selectedScript) return null;
+                 
+                 const outputLines = selectedScript.output.split('\n');
+                 const errorLines = outputLines.filter((line: string) =>
+                    line.includes('Error') || line.includes('Warning'),
+                 );
+                 
+                 return (
+                    <Box flexDirection="column">
+                        <Text>
+                            {selectedScript.command.includes('lint') ? 'LINTER' : 'SCRIPT'} OUTPUT: `{selectedScript.command}`
+                        </Text>
+                        <Box marginTop={1} flexDirection="column">
+                            {outputLines.map((line: string, index: number) => {
+                                const isError = line.includes('Error');
+                                const isWarning = line.includes('Warning');
+                                const isHighlighted = errorLines[scriptErrorIndex] === line;
+                                
+                                return (
+                                    <Text 
+                                        key={index} 
+                                        color={isError ? 'red' : isWarning ? 'yellow' : undefined}
+                                        bold={isHighlighted}
+                                        backgroundColor={isHighlighted ? 'blue' : undefined}
+                                    >
+                                        {line}
+                                    </Text>
+                                );
+                            })}
+                        </Box>
+                        {errorLines.length > 0 && (
+                            <Text color="gray">
+                                Error {scriptErrorIndex + 1} of {errorLines.length} highlighted
+                            </Text>
+                        )}
+                    </Box>
+                 );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.CONFIRM_HANDOFF) {
+                return (
+                    <Box flexDirection="column" gap={1}>
+                        <Text bold>HANDOFF TO EXTERNAL AGENT</Text>
+                        <Box flexDirection="column">
+                            <Text>This action will:</Text>
+                            <Text>1. Copy a detailed prompt to your clipboard for an agentic AI.</Text>
+                            <Text>2. Mark the current transaction as &apos;Handoff&apos; and close this review.</Text>
+                            <Text>3. Assume that you and the external agent will complete the work.</Text>
+                        </Box>
+                        <Text>Relaycode will NOT wait for a new patch. This is a final action.</Text>
+                        <Text bold color="yellow">Are you sure you want to proceed?</Text>
+                    </Box>
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.BULK_REPAIR) {
+                const failedFiles = files.filter((f: FileItem) => fileReviewStates.get(f.id)?.status === 'FAILED');
+
+                return (
+                    <Box flexDirection="column" gap={1}>
+                        <Text bold>BULK REPAIR ACTION</Text>
+
+                        <Box flexDirection="column">
+                            <Text>The following {failedFiles.length} files failed to apply:</Text>
+                            {failedFiles.map((file: FileItem) => (
+                                <Text key={file.id}>- {file.path}</Text>
+                            ))}
+                        </Box>
+
+                        <Text>How would you like to proceed?</Text>
+
+                        <Box flexDirection="column">
+                            {BULK_REPAIR_OPTIONS.map((opt, i) => (
+                                <Text key={i} color={selectedBulkRepairOptionIndex === i ? 'cyan' : undefined}>
+                                    {selectedBulkRepairOptionIndex === i ? '> ' : '  '}
+                                    {opt}
+                                </Text>
+                            ))}
+                        </Box>
+                    </Box>
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.BULK_INSTRUCT) {
+                const rejectedFiles = files.filter((f: FileItem) => fileReviewStates.get(f.id)?.status === 'REJECTED');
+
+                return (
+                    <Box flexDirection="column" gap={1}>
+                        <Text bold>BULK INSTRUCTION ACTION</Text>
+
+                        <Box flexDirection="column">
+                            <Text>The following {rejectedFiles.length} files were rejected:</Text>
+                            {rejectedFiles.map((file: FileItem) => (
+                                <Text key={file.id}>- {file.path}</Text>
+                            ))}
+                        </Box>
+                        <Box flexDirection="column" marginTop={1}>
+                            {BULK_INSTRUCT_OPTIONS.map((opt, i) => (
+                                <Text key={i} color={selectedBulkInstructOptionIndex === i ? 'cyan' : undefined}>
+                                    {selectedBulkInstructOptionIndex === i ? '> ' : '  '}
+                                    {opt}
+                                </Text>
+                            ))}
+                        </Box>
+                    </Box>
+                );
+            }
+
+            return null;
+        };
+
+        const renderFooter = () => {
+            // Contextual footer for body views
+            switch (bodyView) {
+                case REVIEW_BODY_VIEWS.COMMIT_MESSAGE:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.COMMIT_MESSAGE_VIEW}/>;
+                case REVIEW_BODY_VIEWS.PROMPT:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.PROMPT_VIEW} />;
+                case REVIEW_BODY_VIEWS.DIFF:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.DIFF_VIEW}/>;
+                case REVIEW_BODY_VIEWS.REASONING:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.REASONING_VIEW}/>;
+                case REVIEW_BODY_VIEWS.SCRIPT_OUTPUT:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.SCRIPT_OUTPUT_VIEW}/>;
+                case REVIEW_BODY_VIEWS.BULK_REPAIR:
+                    return <Text>{REVIEW_FOOTER_ACTIONS.BULK_REPAIR_VIEW.text}</Text>;
+                case REVIEW_BODY_VIEWS.BULK_INSTRUCT:
+                    return <Text>{REVIEW_FOOTER_ACTIONS.BULK_INSTRUCT_VIEW.text}</Text>;
+                case REVIEW_BODY_VIEWS.CONFIRM_HANDOFF:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.HANDOFF_CONFIRM_VIEW}/>;
+            }
+
+            // Dynamic Main footer
+            const currentItem = navigableItems[selectedItemIndex];
+            const hasFailedFiles = Array.from(fileReviewStates.values()).some(s => s.status === 'FAILED');
+            const fileState = currentItem?.type === 'file' ? fileReviewStates.get(currentItem.id) : undefined;
+
+            const footerConfig = {
+                isFileSelected: currentItem?.type === 'file',
+                fileStatus: fileState?.status as 'FAILED' | 'REJECTED' | 'OTHER' | undefined,
+                currentItemType: currentItem?.type as 'file' | 'script' | 'reasoning' | 'prompt' | undefined,
+                hasFailedFiles,
+                hasRejectedFiles,
+                hasApprovedFiles: approvedFilesCount > 0,
+            };
+            return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.MAIN_VIEW(footerConfig)} />;
+        };
+
+        return (
+            <ScreenLayout title="REVIEW" footer={renderFooter()}>
+                {/* Navigator Section */}
+                <Box flexDirection="column" marginY={1}>
+                    <Box flexDirection="column">
+                        <Text>{hash} · {message}</Text>
+                        <Box>
+                            <Text>
+                                (<Text color="green">+{totalLinesAdded}</Text>/<Text color="red">-{totalLinesRemoved}</Text>)
+                                {' '}| {numFiles} Files · ({approvedFilesCount}/{numFiles} Appr)
+                                {' '}| Showing {viewOffset + 1}-
+                                {Math.min(viewOffset + navigableItemsInView.length, navigableItems.length)}{' '}
+                                of {navigableItems.length}
+                            </Text>
+                            {patchStatus === 'PARTIAL_FAILURE' && scripts.length === 0 && (
+                                <Text> · Scripts: SKIPPED</Text>
+                            )}
+                            {patchStatus === 'PARTIAL_FAILURE' && <Text color="red" bold> · MULTIPLE PATCHES FAILED</Text>}
+                        </Box>
+                    </Box>
+
+                    <Box flexDirection="column" marginTop={1}>
+                        <Text color={navigableItems[selectedItemIndex]?.type === 'commit_message' ? 'cyan' : undefined}>
+                            {navigableItems[selectedItemIndex]?.type === 'commit_message' ? '> ' : '  '}
+                            (M)essage {bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE ? '▾' : '▸'}{' '}
+                            {(message || '').substring(0, 50)}...
+                        </Text>
+                        <Text color={navigableItems[selectedItemIndex]?.type === 'prompt' ? 'cyan' : undefined}>
+                            {navigableItems[selectedItemIndex]?.type === 'prompt' ? '> ' : '  '}
+                            (P)rompt ▸ {(prompt || '').substring(0, 50)}...
+                        </Text>
+                        <Text color={navigableItems[selectedItemIndex]?.type === 'reasoning' ? 'cyan' : undefined}>
+                            {navigableItems[selectedItemIndex]?.type === 'reasoning' ? '> ' : '  '}
+                            (R)easoning ({(reasoning || '').split('\n\n').length} steps){' '}
+                            {bodyView === REVIEW_BODY_VIEWS.REASONING ? '▾' : '▸'}{' '}
+                            {((reasoning || '').split('\n')[0] ?? '').substring(0, 40)}...
+                        </Text>
+                    </Box>
+                </Box>
+
+                {/* Script Results (if any) */}
+                {scripts.length > 0 && navigableItemsInView.some(i => i.type === 'script') && (
+                    <>
+                        <Box flexDirection="column" marginY={1}>
+                            {scripts.map((script: ScriptResult) => {
+                                const itemInViewIndex = navigableItemsInView.findIndex(i => i.type === 'script' && i.id === script.command);
+                                if (itemInViewIndex === -1) return null;
+                                
+                                const isSelected = selectedItemIndex === viewOffset + itemInViewIndex;
+                                return (
+                                    <ScriptItemRow
+                                        key={script.command} script={script}
+                                        isSelected={isSelected}
+                                        isExpanded={bodyView === REVIEW_BODY_VIEWS.SCRIPT_OUTPUT && isSelected}
+                                    />
+                                );
+                            })}
+                        </Box>
+                    </>
+                )}
+                
+                {/* Files Section */}
+                <Box flexDirection="column" marginY={1}>
+                    <Text bold>FILES</Text>
+                    {files.map((file: FileItem) => {
+                        const itemInViewIndex = navigableItemsInView.findIndex(i => i.type === 'file' && i.id === file.id);
+                        if (itemInViewIndex === -1) return null; // Only render if visible
+
+                        const isFocused = selectedItemIndex === viewOffset + itemInViewIndex;
+                        const reviewState = fileReviewStates.get(file.id);
+                        
+                        return (
+                            <FileItemRow key={file.id} file={file} isFocused={isFocused} reviewState={reviewState || { status: 'AWAITING' }} />
+                        );
+                    })}
+                </Box>
+
+                {/* Body Viewport */}
+                {bodyView !== REVIEW_BODY_VIEWS.NONE && (
+                    <Box marginY={1}>
+                        {renderBody()}
+                    </Box>
+                )}
+            </ScreenLayout>
+        );
+    };
+
+
+    export default ReviewScreen;
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 34
