@@ -13,16 +13,8 @@ export async function* applyPatch(
     transaction: Transaction,
     config: Config,
 ): AsyncGenerator<ApplyUpdate, SimulationResult> {
-    const { operations = [], id: uuid, message, prompt, reasoning } = transaction; 
+    const { operations = [], id: uuid, message, prompt, reasoning } = transaction;
     const fileReviewStates = new Map<string, { status: FileReviewStatus; error?: string }>();
-
-    if (await PersistenceService.hasBeenProcessed(uuid)) {
-        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'skipped', details: `Transaction ${uuid} has already been processed.` } };
-        transaction.files?.forEach(file => {
-             fileReviewStates.set(file.id, { status: 'REJECTED', error: 'Transaction has already been processed.' });
-        });
-        return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
-    }
 
     const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
         if (op.type === 'rename') {

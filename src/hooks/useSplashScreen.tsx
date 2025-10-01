@@ -6,7 +6,6 @@ import { SPLASH_TIPS } from '../constants/splash.constants';
 import { useNotificationStore } from '../stores/notification.store';
 import { useConfigStore } from '../stores/config.store';
 import { useTransactionStore } from '../stores/transaction.store';
-import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME } from '../constants/fs.constants';
 import { ShellService } from '../services/shell.service';
 
 export const useSplashScreen = () => {

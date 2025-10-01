@@ -25,7 +25,8 @@ function mapKonroStatusToTuiStatus(konroStatus: string): TransactionStatus {
     switch (konroStatus) {
         case 'committed': return 'APPLIED';
         case 'undone': return 'REJECTED';
-        default: return 'FAILED'; // Should not happen for loaded tx
+        case 'pending': return 'PENDING';
+        default: return 'FAILED'; // Should not happen for loaded tx, but good fallback
     }
 }
 

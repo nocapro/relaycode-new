@@ -1,0 +1,1627 @@
+uuid: 1d6f51c7-c1d0-47b8-a733-424a6659f8a3
+projectId: relaycode-new
+createdAt: '2025-10-01T04:28:58.691Z'
+gitCommitMsg: |-
+  fix: Resolve performance, data duplication, and TS errors
+  This commit addresses several issues:
+  1.  **Performance & Data Duplication:**
+      -   Fixes transaction loading logic to correctly include pending transactions from disk. This resolves a bug where orphaned transactions were not being processed and could lead to data duplication issues (React key warnings).
+      -   Removes a redundant `hasBeenProcessed` disk check from the patch application service, improving performance during the processing stage.
+
+  2.  **TypeScript Errors:**
+      -   Corrects a potential `undefined` value in `ReviewScreen.tsx` when handling commit messages.
+      -   Removes unused imports from `useSplashScreen.tsx`.
+promptSummary: >-
+  The user is reporting performance issues, TypeScript errors, and React
+  warnings about duplicate keys.
+reasoning:
+  - >-
+    Here's my plan to address the issues you've pointed out. The core problem
+    seems to be a combination of a bug in how transactions are loaded from disk
+    and some redundant checks, which together cause the performance lag and data
+    duplication errors. I will also fix the TypeScript errors you've
+    highlighted.
+  - '### 1. Fix Transaction Loading and Data Duplication'
+  - >-
+    First, I'll correct the logic for loading transactions from disk. The
+    current implementation incorrectly filters out `pending` transactions, which
+    breaks the auto-processing of orphaned transactions from previous sessions
+    and is the likely root cause of the duplicate key warnings.
+  - >-
+    I'll start by modifying `persistence.service.ts` to load all transaction
+    files, regardless of their status.
+  - >-
+    Next, I'll update `transaction.service.ts` to correctly map the `pending`
+    status from the database record to the application's transaction status.
+  - '### 2. Improve Processing Performance'
+  - >-
+    To address the performance lag on the processing screen, I'll remove a
+    redundant disk check from `patch.service.ts`. The check to see if a
+    transaction has already been processed is now handled more efficiently by
+    the in-memory store before the patch application begins. This avoids an
+    unnecessary file system read at a critical time.
+  - '### 3. Resolve TypeScript Errors'
+  - Finally, I will resolve the two TypeScript errors.
+  - >-
+    First, I'll fix the "possibly 'undefined'" error in `ReviewScreen.tsx` by
+    providing a fallback for the commit message.
+  - >-
+    Second, I'll remove the unused imports from `useSplashScreen.tsx` to clear
+    the second TypeScript error.
+  - >-
+    These changes should resolve all the reported issues, leading to a more
+    stable and performant application.
+operations:
+  - type: write
+    path: src/services/persistence.service.ts
+    content: >+
+      --- src/services/persistence.service.ts
+
+      +++ src/services/persistence.service.ts
+
+      @@ -213,7 +213,7 @@
+       
+           const db = getDb(cwd);
+           try {
+      -        const records = await db.query().from('transactions').where(r =>
+      r.status !== 'pending').all();
+
+      +        const records = await db.query().from('transactions').all();
+       
+               if (!records) return [];
+       
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/transaction.service.ts
+    content: >+
+      --- src/services/transaction.service.ts
+
+      +++ src/services/transaction.service.ts
+
+      @@ -19,8 +19,9 @@
+       function mapKonroStatusToTuiStatus(konroStatus: string): TransactionStatus {
+           switch (konroStatus) {
+               case 'committed': return 'APPLIED';
+               case 'undone': return 'REJECTED';
+      -        default: return 'FAILED'; // Should not happen for loaded tx
+
+      +        case 'pending': return 'PENDING';
+
+      +        default: return 'FAILED'; // Should not happen for loaded tx, but
+      good fallback
+           }
+       }
+       
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/patch.service.ts
+    content: >+
+      --- src/services/patch.service.ts
+
+      +++ src/services/patch.service.ts
+
+      @@ -10,18 +10,8 @@
+           transaction: Transaction,
+           config: Config,
+       ): AsyncGenerator<ApplyUpdate, SimulationResult> {
+      -    const { operations = [], id: uuid, message, prompt, reasoning } =
+      transaction; 
+
+      +    const { operations = [], id: uuid, message, prompt, reasoning } =
+      transaction;
+           const fileReviewStates = new Map<string, { status: FileReviewStatus; error?: string }>();
+      -
+
+      -    if (await PersistenceService.hasBeenProcessed(uuid)) {
+
+      -        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command',
+      status: 'skipped', details: `Transaction ${uuid} has already been
+      processed.` } };
+
+      -        transaction.files?.forEach(file => {
+
+      -             fileReviewStates.set(file.id, { status: 'REJECTED', error:
+      'Transaction has already been processed.' });
+
+      -        });
+
+      -        return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+
+      -    }
+       
+           const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
+               if (op.type === 'rename') {
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/components/ReviewScreen.tsx
+    content: |+
+      --- src/components/ReviewScreen.tsx
+      +++ src/components/ReviewScreen.tsx
+      @@ -213,7 +213,7 @@
+               return <Text>Loading review...</Text>;
+           }
+           const { hash, message = '', prompt = '', reasoning = '' } = transaction;
+      -    const firstLineOfMessage = message.split('\n')[0];
+      +    const firstLineOfMessage = message.split('\n')[0] ?? '';
+       
+           const renderBody = () => {
+               if (bodyView === REVIEW_BODY_VIEWS.NONE) return null;
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/hooks/useSplashScreen.tsx
+    content: >+
+      --- src/hooks/useSplashScreen.tsx
+
+      +++ src/hooks/useSplashScreen.tsx
+
+      @@ -5,7 +5,6 @@
+       import { useNotificationStore } from '../stores/notification.store';
+       import { useConfigStore } from '../stores/config.store';
+       import { useTransactionStore } from '../stores/transaction.store';
+      -import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME } from
+      '../constants/fs.constants';
+       import { ShellService } from '../services/shell.service';
+       
+       export const useSplashScreen = () => {
+
+    patchStrategy: standard-diff
+snapshot:
+  src/services/persistence.service.ts: >-
+    import { konro } from 'konro';
+
+    import type { FileOperation, FileSnapshot, StateFile } from
+    'relaycode-core';
+
+    import { normalizeGitCommitMsg } from 'relaycode-core';
+
+    import path from 'path';
+
+    import { promises as fs } from 'fs';
+
+    import type { OnDemandDbContext } from 'konro';
+
+    import { LoggerService } from './logger.service';
+
+
+    // --- Konro DB Setup (adapted from relaycode.old/src/core/db.ts) ---
+
+
+    const isEnoentError = (error: unknown): error is NodeJS.ErrnoException => {
+      return error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT';
+    };
+
+
+    const getStateDirectory = (cwd: string = process.cwd()): string => {
+      return path.join(cwd, '.relay');
+    };
+
+
+    const relaySchema = konro.createSchema({
+      tables: {
+        transactions: {
+          id: konro.id(),
+          uuid: konro.string({ unique: true }),
+          projectId: konro.string(),
+          createdAt: konro.string(), // store as ISO string
+          linesAdded: konro.number({ optional: true }),
+          linesRemoved: konro.number({ optional: true }),
+          linesDifference: konro.number({ optional: true }),
+          gitCommitMsg: konro.string({ optional: true }),
+          gitCommittedAt: konro.string({ optional: true }),
+          promptSummary: konro.string({ optional: true }),
+          reasoning: konro.object<string[]>(),
+          operations: konro.object<FileOperation[]>(),
+          snapshot: konro.object<FileSnapshot>(),
+          approved: konro.boolean(),
+          status: konro.string(), // 'pending', 'committed', 'undone'
+        },
+      },
+      relations: () => ({}),
+    });
+
+
+    type RelaySchema = typeof relaySchema;
+
+    type TransactionRecord = RelaySchema['base']['transactions'];
+
+
+    function toStateFile(record: TransactionRecord): StateFile {
+      return record as unknown as StateFile;
+    }
+
+
+    function fromStateFile(stateFile: StateFile): Omit<TransactionRecord, 'id' |
+    'status'> {
+      if (!stateFile.uuid) {
+        throw new Error('StateFile must have a valid UUID');
+      }
+
+      return {
+        ...stateFile,
+        uuid: stateFile.uuid,
+        linesAdded: stateFile.linesAdded ?? null,
+        linesRemoved: stateFile.linesRemoved ?? null,
+        linesDifference: stateFile.linesDifference ?? null,
+        gitCommitMsg: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? null,
+        gitCommittedAt: (stateFile as any).gitCommittedAt ?? null,
+        promptSummary: stateFile.promptSummary ?? null,
+      };
+    }
+
+
+    const dbInstances = new Map<string, OnDemandDbContext<RelaySchema>>();
+
+
+    function getDb(cwd: string = process.cwd()): OnDemandDbContext<RelaySchema>
+    {
+      const resolvedCwd = path.resolve(cwd);
+      const existingInstance = dbInstances.get(resolvedCwd);
+      if (existingInstance) {
+        return existingInstance;
+      }
+
+      const dbDir = getStateDirectory(resolvedCwd);
+
+      const adapter = konro.createFileAdapter({
+        format: 'yaml',
+        perRecord: { dir: dbDir },
+        mode: 'on-demand',
+      });
+
+      const db = konro.createDatabase({ schema: relaySchema, adapter });
+      const newInstance = db as OnDemandDbContext<RelaySchema>;
+      dbInstances.set(resolvedCwd, newInstance);
+      return newInstance;
+    }
+
+
+    // --- State Management (adapted from relaycode.old/src/core/state.ts) ---
+
+
+    const sortByDateDesc = (a: { createdAt: string | Date }, b: { createdAt:
+    string | Date }) => {
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    };
+
+
+    const writePendingState = async (state: StateFile, cwd: string =
+    process.cwd()): Promise<void> => {
+      if (!state.uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(state.uuid)) {
+        LoggerService.error(`Fatal: Invalid UUID provided for writePendingState: ${state.uuid}`);
+        throw new Error(`Invalid UUID: ${state.uuid}`);
+      }
+
+      const db = getDb(cwd);
+      await db.delete('transactions').where((r) => r.uuid === state.uuid && r.status === 'pending');
+
+      const data = { ...fromStateFile(state), status: 'pending' };
+      await db.insert('transactions', data as any);
+    };
+
+
+    const updatePendingState = async (state: StateFile, cwd: string =
+    process.cwd()): Promise<void> => {
+        const db = getDb(cwd);
+        const data = fromStateFile(state);
+        const updated = await db.update('transactions').set(data as any).where({ uuid: state.uuid, status: 'pending' });
+        if (updated.length === 0) {
+            LoggerService.warn(`Could not find pending transaction with uuid ${state.uuid} to update.`);
+        }
+    };
+
+
+    const commitState = async (uuid: string, cwd: string = process.cwd()):
+    Promise<void> => {
+      const db = getDb(cwd);
+      const updated = await db.update('transactions').set({ status: 'committed' }).where({ uuid, status: 'pending' });
+
+      if (updated.length === 0) {
+        LoggerService.warn(`Could not find pending transaction with uuid ${uuid} to commit.`);
+      }
+    };
+
+
+    const hasBeenProcessed = async (uuid: string, cwd: string = process.cwd()):
+    Promise<boolean> => {
+      const db = getDb(cwd);
+      const record = await db.query().from('transactions').where({ uuid }).first();
+      // 'committed' and 'undone' transactions are considered final.
+      return !!record && (record.status === 'committed' || record.status === 'undone');
+    };
+
+
+    const deletePendingState = async (uuid: string, cwd: string =
+    process.cwd()): Promise<void> => {
+      if (!uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(uuid)) {
+        LoggerService.error(`Fatal: Invalid UUID provided for deletePendingState: ${uuid}`);
+        return;
+      }
+
+      const db = getDb(cwd);
+      // On rollback, we mark as 'undone' instead of deleting.
+      const updated = await db.update('transactions').set({ status: 'undone' }).where({ uuid, status: 'pending' });
+      if (updated.length === 0) {
+        LoggerService.debug(`Could not find pending transaction with uuid ${uuid} to mark as undone.`);
+      }
+    };
+
+
+    const readTransactionByUuid = async (uuid: string, cwd: string =
+    process.cwd()): Promise<StateFile | null> => {
+      const db = getDb(cwd);
+      const record = await db.query().from('transactions').where({ uuid }).first();
+      return record ? toStateFile(record) : null;
+    };
+
+
+    const readStateFile = async (uuid: string, cwd: string = process.cwd()):
+    Promise<StateFile | null> => {
+      const db = getDb(cwd);
+      const record = await db.query().from('transactions').where({ uuid, status: 'committed' }).first();
+      return record ? toStateFile(record) : null;
+    };
+
+
+    const readAllStateFiles = async (cwd: string = process.cwd()):
+    Promise<StateFile[]> => {
+        const stateDir = getStateDirectory(cwd);
+        try {
+            const stats = await fs.stat(stateDir);
+            if (!stats.isDirectory()) {
+                LoggerService.warn(`State directory path exists but is not a directory: ${stateDir}. Treating as uninitialized.`);
+                return [];
+            }
+        } catch (error: unknown) {
+            if (isEnoentError(error)) {
+                return []; // State directory does not exist, so not initialized
+            }
+            throw error; // Other errors (permissions, etc.) should bubble up
+        }
+
+        const db = getDb(cwd);
+        try {
+            const records = await db.query().from('transactions').where(r => r.status !== 'pending').all();
+
+            if (!records) return [];
+
+            const validResults = records.map(toStateFile);
+            validResults.sort(sortByDateDesc);
+
+            return validResults;
+        } catch (error: unknown) {
+            if (error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'EISDIR') {
+                LoggerService.error('Error reading state files: encountered a directory where a file was expected. Your .relay state directory might be corrupted.');
+                return [];
+            }
+            throw error;
+        }
+    };
+
+
+    const isRevertTransaction = (state: StateFile): boolean => {
+        return state.reasoning.some(r => r.startsWith('Reverting transaction'));
+    };
+
+
+    const getRevertedTransactionUuid = (state: StateFile): string | null => {
+        for (const r of state.reasoning) {
+            const match = r.match(/^Reverting transaction ([\w-]+)\./);
+            if (match && match[1]) {
+                return match[1];
+            }
+        }
+        return null;
+    };
+
+
+    const updateStateFileStatus = async (uuid: string, status: string, cwd:
+    string = process.cwd()): Promise<void> => {
+        const db = getDb(cwd);
+        const updated = await db.update('transactions').set({ status }).where({ uuid });
+        if (updated.length === 0) {
+            LoggerService.warn(`Could not find transaction with uuid ${uuid} to update status to '${status}'.`);
+        }
+    };
+
+
+    export const PersistenceService = {
+        writePendingState,
+        updatePendingState,
+        commitState,
+        deletePendingState,
+        hasBeenProcessed,
+        readAllStateFiles,
+        readStateFile,
+        readTransactionByUuid,
+        isRevertTransaction,
+        getRevertedTransactionUuid,
+        updateStateFileStatus,
+    };
+  src/services/patch.service.ts: >-
+    import type { Transaction, ScriptResult, FileReviewStatus } from
+    '../types/domain.types';
+
+    import type { ApplyUpdate, SimulationResult } from '../stores/review.store';
+
+    import { FileSystemService } from './fs.service';
+
+    import { applyOperations as applyOperationsCore, type FileSnapshot, type
+    StateFile } from 'relaycode-core';
+
+    import { useReviewStore } from '../stores/review.store';
+
+    import { ShellService } from './shell.service';
+
+    import { getErrorMessage } from '../utils/errors';
+
+    import { LoggerService } from './logger.service';
+
+    import { PersistenceService } from './persistence.service';
+
+    import type { Config } from '../types/config.types';
+
+
+    export async function* applyPatch(
+        transaction: Transaction,
+        config: Config,
+    ): AsyncGenerator<ApplyUpdate, SimulationResult> {
+        const { operations = [], id: uuid, message, prompt, reasoning } = transaction; 
+        const fileReviewStates = new Map<string, { status: FileReviewStatus; error?: string }>();
+
+        if (await PersistenceService.hasBeenProcessed(uuid)) {
+            yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'skipped', details: `Transaction ${uuid} has already been processed.` } };
+            transaction.files?.forEach(file => {
+                 fileReviewStates.set(file.id, { status: 'REJECTED', error: 'Transaction has already been processed.' });
+            });
+            return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+        }
+
+        const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
+            if (op.type === 'rename') {
+                acc.push(op.from, op.to);
+            } else {
+                acc.push(op.path);
+            }
+            return acc.filter((v, i, a) => a.indexOf(v) === i); // unique paths
+        }, []);
+
+        let snapshot: FileSnapshot = {};
+        const scriptResults: ScriptResult[] = [];
+
+        const preCommand = config.patch.scripts.pre;
+        if (preCommand) {
+            yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'active' } };
+            await new Promise(resolve => setTimeout(resolve, 800)); // Give user time to see the step
+            if (useReviewStore.getState().isSkipping) {
+                yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'skipped', details: 'Skipped by user' } };
+                useReviewStore.getState().actions.resetSkip();
+            } else {
+                const preResult = await ShellService.executeShellCommand(preCommand);
+                if (preResult.exitCode !== 0) {
+                    const details = `Pre-command failed with code ${preResult.exitCode}. Stderr: ${preResult.stderr}`;
+                    yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'failed', details } };
+                    transaction.files?.forEach(f => fileReviewStates.set(f.id, { status: 'FAILED', error: details }));
+                    return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+                }
+                yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'done' } };
+            }
+        } else {
+            yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'active' } };
+            await new Promise(resolve => setTimeout(resolve, 500));
+            yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'done', details: 'No command configured' } };
+        }
+
+        if (useReviewStore.getState().isCancelling) return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates: new Map() };
+
+        try { // 1. Take Snapshot
+            yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'active' } };
+            await new Promise(resolve => setTimeout(resolve, 600));
+            snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
+            yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'done' } };
+        } catch (error) {
+            const errorMessage = getErrorMessage(error);
+            LoggerService.error(`Patch application failed during snapshot: ${errorMessage}`);
+            yield { type: 'UPDATE_STEP', payload: { id: 'snapshot', status: 'failed', details: errorMessage } };
+            transaction.files?.forEach(f => fileReviewStates.set(f.id, { status: 'FAILED', error: errorMessage }));
+            return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+        }
+
+        if (useReviewStore.getState().isCancelling) return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+
+        const stateFile: StateFile = {
+            uuid,
+            projectId: config.projectId,
+            createdAt: new Date().toISOString(), approved: false,
+            gitCommitMsg: message, promptSummary: prompt,
+            reasoning: reasoning?.split('\n') ?? [], operations, snapshot,
+        };
+        await PersistenceService.writePendingState(stateFile);
+
+        // 2. Apply in-memory
+        yield { type: 'UPDATE_STEP', payload: { id: 'memory', status: 'active' } };
+        await new Promise(resolve => setTimeout(resolve, 800));
+        const originalFiles = new Map<string, string | null>();
+        affectedFilePaths.forEach(p => originalFiles.set(p, snapshot[p] ?? null));
+        const result = await applyOperationsCore(operations, originalFiles);
+
+        if (!result.success) {
+            yield { type: 'UPDATE_STEP', payload: { id: 'memory', status: 'failed', details: result.error } };
+            transaction.files?.forEach(file => fileReviewStates.set(file.id, { status: 'FAILED', error: result.error || 'In-memory patch application failed' }));
+            // Note: We don't run scripts if memory patch fails, as nothing was written to disk.
+            return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates, scriptResults };
+        }
+        const { newFileStates } = result;
+
+        for (const op of operations) {
+            const opPath = op.type === 'rename' ? op.to : op.path;
+            await new Promise(resolve => setTimeout(resolve, 200)); // Small delay between each file
+            yield { type: 'ADD_SUBSTEP', payload: { parentId: 'memory', substep: { id: opPath, title: `Applying to ${opPath}`, status: 'done' } } };
+        }
+        await new Promise(resolve => setTimeout(resolve, 400));
+        yield { type: 'UPDATE_STEP', payload: { id: 'memory', status: 'done' } };
+        if (useReviewStore.getState().isCancelling) return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+
+        // 3. Write to Disk
+        yield { type: 'UPDATE_STEP', payload: { id: 'disk', status: 'active' } };
+        await new Promise(resolve => setTimeout(resolve, 800));
+        const diskFailures = await FileSystemService.applyFileSystemChanges(operations, originalFiles, newFileStates);
+        const failedPaths = new Set(diskFailures.map(f => f.path));
+
+        for (const file of transaction.files || []) {
+            const match = transaction.operations?.find(op => (op.type === 'rename' ? op.to : op.path) === file.path);
+            const originalPath = match?.type === 'rename' ? match.from : file.path;
+
+            if (failedPaths.has(file.path) || failedPaths.has(originalPath)) {
+                const failure = diskFailures.find(f => f.path === file.path || f.path === originalPath);
+                fileReviewStates.set(file.id, { status: 'FAILED', error: failure?.error || 'Disk write failed' });
+            } else {
+                // Files are applied to disk and default to approved (kept)
+                // User can toggle to rejected if they want to revert specific files
+                fileReviewStates.set(file.id, { status: 'APPROVED' });
+            }
+            // Add substeps for each file being written to disk
+            const opPath = match?.type === 'rename' ? match.to : file.path;
+            yield { type: 'ADD_SUBSTEP', payload: { parentId: 'disk', substep: { id: file.id, title: `Writing ${opPath}`, status: failedPaths.has(file.path) || failedPaths.has(originalPath) ? 'failed' : 'done' } } };
+            await new Promise(resolve => setTimeout(resolve, 150)); // Small delay between each file write
+        }
+
+        await new Promise(resolve => setTimeout(resolve, 400));
+        if (diskFailures.length > 0) {
+            yield { type: 'UPDATE_STEP', payload: { id: 'disk', status: 'failed', details: `${diskFailures.length} file(s) failed to write` } };
+        } else {
+            yield { type: 'UPDATE_STEP', payload: { id: 'disk', status: 'done' } };
+        }
+
+        if (useReviewStore.getState().isCancelling) return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+
+        // 4. Post-command
+        const postCommand = config.patch.scripts.post;
+        if (postCommand) {
+            yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'active' } };
+            await new Promise(resolve => setTimeout(resolve, 600));
+            if (useReviewStore.getState().isSkipping) {
+                yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'skipped', details: 'Skipped by user' } };
+                useReviewStore.getState().actions.resetSkip();
+            } else {
+                const startTime = Date.now();
+                const postResult = await ShellService.executeShellCommand(postCommand);
+                const duration = (Date.now() - startTime) / 1000;
+                const success = postResult.exitCode === 0;
+                scriptResults.push({ command: postCommand, success, duration, summary: success ? 'Success' : `Failed (code ${postResult.exitCode})`, output: `${postResult.stdout}\n${postResult.stderr}`.trim() });
+                const stepStatus = success ? 'done' : 'failed';
+                const details = success ? undefined : `Failed with exit code ${postResult.exitCode}`;
+                yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: stepStatus, details } };
+            }
+        } else {
+            yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'active' } };
+            await new Promise(resolve => setTimeout(resolve, 400));
+            yield { type: 'UPDATE_STEP', payload: { id: 'post-command', status: 'done', details: 'No command configured' } };
+        }
+        if (useReviewStore.getState().isCancelling) return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
+
+        // 5. Linter
+        const linterCommand = config.patch.linter;
+        if (linterCommand.command) {
+            yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'active' } };
+            await new Promise(resolve => setTimeout(resolve, 600));
+            const startTime = Date.now();
+            const errorCount = await ShellService.getErrorCount(linterCommand.command);
+            const duration = (Date.now() - startTime) / 1000;
+            scriptResults.push({ command: linterCommand.command, success: errorCount === 0, duration, summary: `${errorCount} error(s) found`, output: `Linter found ${errorCount} problems.` });
+            yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: `${errorCount} error(s) found` } };
+        } else {
+            yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'active' } };
+            await new Promise(resolve => setTimeout(resolve, 400));
+            yield { type: 'UPDATE_STEP', payload: { id: 'linter', status: 'done', details: 'No command configured' } };
+        }
+
+        const hasFileFailures = Array.from(fileReviewStates.values()).some(s => s.status === 'FAILED');
+        const hasScriptFailures = scriptResults.some(s => !s.success);
+        const overallStatus = hasFileFailures || hasScriptFailures ? 'PARTIAL_FAILURE' : 'SUCCESS';
+
+        return { patchStatus: overallStatus, fileReviewStates, scriptResults };
+    }
+
+
+    export const PatchService = {
+        applyPatch,
+    };
+  src/services/transaction.service.ts: >-
+    import { PersistenceService } from './persistence.service';
+
+    import type { Transaction, FileItem, FileChangeType, TransactionStatus }
+    from '../types/domain.types';
+
+    import {
+        type StateFile,
+        type FileOperation,
+        normalizeGitCommitMsg,
+        applyOperations as applyOperationsCore,
+        calculateLineChanges as calculateLineChangesCore,
+        type ParsedLLMResponse,
+    } from 'relaycode-core';
+
+    import { createHash } from 'crypto';
+
+    import { FileSystemService } from './fs.service';
+
+
+    function getFileChangeType(
+        op: FileOperation,
+        oldContent: string | null,
+    ): FileChangeType {
+        if (op.type === 'rename') return 'REN';
+        if (op.type === 'delete') return 'DEL';
+        if (oldContent === null) return 'ADD';
+        return 'MOD';
+    }
+
+
+    function mapKonroStatusToTuiStatus(konroStatus: string): TransactionStatus {
+        switch (konroStatus) {
+            case 'committed': return 'APPLIED';
+            case 'undone': return 'REJECTED';
+            default: return 'FAILED'; // Should not happen for loaded tx
+        }
+    }
+
+
+    // Lightweight version for startup - doesn't calculate diffs or line changes
+
+    async function stateFileToTransactionLightweight(stateFile: StateFile):
+    Promise<Transaction> {
+        const operations = stateFile.operations || [];
+        const fileItems: FileItem[] = [];
+
+        for (const op of operations) {
+            const path = op.type === 'rename' ? op.to : op.path;
+            const oldContent = null; // We don't need oldContent for the lightweight version
+
+            let diffContent: string;
+            if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
+                diffContent = op.content;
+            } else {
+                const patchStrategyText = op.type === 'write' ? op.patchStrategy : 'n/a';
+                diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${patchStrategyText ?? 'replace'}')`;
+            }
+
+            const fileItem: FileItem = {
+                id: createHash('sha1').update(path).digest('hex'),
+                path,
+                diff: diffContent,
+                linesAdded: 0, // Placeholder - calculated on demand when viewing details
+                linesRemoved: 0, // Placeholder - calculated on demand when viewing details
+                type: getFileChangeType(op, oldContent),
+                strategy: op.type === 'write' ? op.patchStrategy : undefined,
+            };
+            fileItems.push(fileItem);
+        }
+
+        return {
+            id: stateFile.uuid,
+            timestamp: new Date(stateFile.createdAt).getTime(),
+            status: mapKonroStatusToTuiStatus((stateFile as any).status),
+            hash: stateFile.uuid.substring(0, 8),
+            message: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? 'No commit message',
+            prompt: stateFile.promptSummary,
+            reasoning: Array.isArray(stateFile.reasoning) ? stateFile.reasoning.join('\n') : stateFile.reasoning,
+            files: fileItems,
+            stats: {
+                files: fileItems.length,
+                linesAdded: 0, // Placeholder - calculated on demand when viewing details
+                linesRemoved: 0, // Placeholder - calculated on demand when viewing details
+            },
+            operations: stateFile.operations,
+        };
+    }
+
+
+    // Full version with expensive calculations - used when detailed info is
+    needed
+
+    async function stateFileToTransaction(stateFile: StateFile):
+    Promise<Transaction> {
+        const operations = stateFile.operations || [];
+        const snapshot = stateFile.snapshot || {};
+        const fileItems: FileItem[] = [];
+
+        const originalFiles = new Map<string, string | null>();
+        operations.forEach(op => {
+            if (op.type === 'rename') {
+                originalFiles.set(op.from, snapshot[op.from] ?? null);
+                originalFiles.set(op.to, snapshot[op.to] ?? null);
+            } else {
+                originalFiles.set(op.path, snapshot[op.path] ?? null);
+            }
+        });
+
+        const applyResult = await applyOperationsCore(operations, originalFiles);
+
+        let totalLinesAdded = 0;
+        let totalLinesRemoved = 0;
+
+        if (applyResult.success) {
+            const { newFileStates } = applyResult;
+            for (const op of operations) {
+                const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
+                const path = op.type === 'rename' ? op.to : op.path;
+                const oldContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
+
+                totalLinesAdded += stats.added;
+                totalLinesRemoved += stats.removed;
+
+                let diffContent: string;
+                if (op.type === 'write' && op.patchStrategy === 'standard-diff')
+                 {
+                    diffContent = op.content;
+                } else {
+                    const patchStrategyText = op.type === 'write' ? op.patchStrategy : 'n/a';
+                    diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${patchStrategyText ?? 'replace'}')`;
+                }
+
+                const fileItem: FileItem = {
+                    id: createHash('sha1').update(path).digest('hex'),
+                    path,
+                    diff: diffContent,
+                    linesAdded: stats.added,
+                    linesRemoved: stats.removed,
+                    type: getFileChangeType(op, oldContent),
+                    strategy: op.type === 'write' ? op.patchStrategy : undefined,
+                };
+                fileItems.push(fileItem);
+            }
+        }
+
+        return {
+            id: stateFile.uuid,
+            timestamp: new Date(stateFile.createdAt).getTime(),
+            status: mapKonroStatusToTuiStatus((stateFile as any).status),
+            hash: stateFile.uuid.substring(0, 8),
+            message: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? 'No commit message',
+            prompt: stateFile.promptSummary,
+            reasoning: Array.isArray(stateFile.reasoning) ? stateFile.reasoning.join('\n') : stateFile.reasoning,
+            files: fileItems,
+            stats: {
+                files: fileItems.length,
+                linesAdded: totalLinesAdded,
+                linesRemoved: totalLinesRemoved,
+            },
+            operations: stateFile.operations,
+        };
+    }
+
+
+    async function createTransactionFromParsedResponse(parsedResponse:
+    ParsedLLMResponse): Promise<Transaction> {
+        const { control, operations, reasoning } = parsedResponse;
+
+        const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
+            if (op.type === 'rename') {
+                acc.push(op.from, op.to);
+            } else {
+                acc.push(op.path);
+            }
+            return acc;
+        }, []);
+
+        const snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
+
+        const originalFiles = new Map<string, string | null>();
+        affectedFilePaths.forEach(p => originalFiles.set(p, snapshot[p] ?? null));
+
+        const applyResult = await applyOperationsCore(operations, originalFiles);
+
+        if (!applyResult.success) {
+            throw new Error(`Failed to calculate state changes in-memory: ${applyResult.error || 'Unknown error'}`);
+        }
+
+        const { newFileStates } = applyResult;
+        const fileItems: FileItem[] = [];
+        let totalLinesAdded = 0;
+        let totalLinesRemoved = 0;
+
+        for (const op of operations) {
+            const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
+            const path = op.type === 'rename' ? op.to : op.path;
+            const oldContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
+
+            totalLinesAdded += stats.added;
+            totalLinesRemoved += stats.removed;
+
+            let diffContent: string;
+            if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
+                diffContent = op.content;
+            } else {
+                const patchStrategyText = op.type === 'write' ? op.patchStrategy : 'n/a';
+                diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${patchStrategyText ?? 'replace'}')`;
+            }
+
+            const fileItem: FileItem = {
+                id: createHash('sha1').update(path).digest('hex'),
+                path,
+                diff: diffContent,
+                linesAdded: stats.added,
+                linesRemoved: stats.removed,
+                type: getFileChangeType(op, oldContent),
+                strategy: op.type === 'write' ? op.patchStrategy : undefined,
+            };
+            fileItems.push(fileItem);
+        }
+
+        return {
+            id: control.uuid,
+            timestamp: new Date().getTime(),
+            status: 'PENDING',
+            hash: control.uuid.substring(0, 8),
+            message: normalizeGitCommitMsg(control.gitCommitMsg) ?? 'No commit message',
+            prompt: control.promptSummary,
+            reasoning: Array.isArray(reasoning) ? reasoning.join('\n') : reasoning,
+            files: fileItems,
+            stats: {
+                files: fileItems.length,
+                linesAdded: totalLinesAdded,
+                linesRemoved: totalLinesRemoved,
+            },
+            operations, // Store the raw operations for the patch service
+        };
+    }
+
+
+    const getAllTransactions = async (): Promise<Transaction[]> => {
+        const stateFiles = await PersistenceService.readAllStateFiles();
+        const transactions = await Promise.all(stateFiles.map(stateFileToTransactionLightweight));
+        return transactions;
+    };
+
+
+    const getTransactionById = async (uuid: string): Promise<Transaction | null>
+    => {
+        const stateFile = await PersistenceService.readTransactionByUuid(uuid);
+        if (!stateFile) {
+            return null;
+        }
+        return await stateFileToTransaction(stateFile); // Use full version for detailed info
+    };
+
+
+    // Calculate detailed stats for recent transactions (last 15 minutes)
+
+    const enrichRecentTransactions = async (transactions: Transaction[]):
+    Promise<Transaction[]> => {
+        const fifteenMinutesAgo = Date.now() - (15 * 60 * 1000);
+        const recentTransactions = transactions.filter(tx => tx.timestamp > fifteenMinutesAgo);
+
+        if (recentTransactions.length === 0) {
+            return transactions; // No recent transactions to enrich
+        }
+
+        // Process recent transactions in parallel to get detailed stats
+        const enrichedTransactions = await Promise.all(
+            recentTransactions.map(async (tx) => {
+                const stateFile = await PersistenceService.readTransactionByUuid(tx.id);
+                if (!stateFile) {
+                    return tx; // Return original if state file not found
+                }
+                return await stateFileToTransaction(stateFile); // Get full details
+            }),
+        );
+
+        // Merge enriched transactions back into the original array
+        const enrichedMap = new Map(enrichedTransactions.map(tx => [tx.id, tx]));
+        return transactions.map(tx => enrichedMap.get(tx.id) || tx);
+    };
+
+
+    export const TransactionService = {
+        getAllTransactions,
+        getTransactionById,
+        enrichRecentTransactions,
+        createTransactionFromParsedResponse,
+    };
+  src/components/ReviewScreen.tsx: >-
+    import { Box, Text } from 'ink';
+
+    import ContentView from './ContentView';
+
+    import type { ScriptResult, FileItem, FileChangeType } from
+    '../types/domain.types';
+
+    import { useReviewScreen } from '../hooks/useReviewScreen';
+
+    import { REVIEW_BODY_VIEWS, REVIEW_FOOTER_ACTIONS, BULK_REPAIR_OPTIONS,
+    BULK_INSTRUCT_OPTIONS } from '../constants/review.constants';
+
+    import ActionFooter from './ActionFooter';
+
+    import { FILE_STATUS_UI } from '../constants/ui.constants';
+
+    import ScreenLayout from './layout/ScreenLayout';
+
+
+    // --- Sub-components ---
+
+
+    const FileItemRow = ({ file, reviewState, isFocused }: {
+        file: FileItem;
+        reviewState: { status: string; error?: string; details?: string };
+        isFocused: boolean;
+    }) => {
+        const ui = FILE_STATUS_UI[reviewState.status as keyof typeof FILE_STATUS_UI] || { icon: '[?]', color: 'gray' };
+
+        const typeColor = (type: FileChangeType) => {
+            switch (type) {
+                case 'ADD': return 'green';
+                case 'DEL': return 'red';
+                case 'REN': return 'yellow';
+                default: return 'white';
+            }
+        };
+
+        const diffStats = <Text>(+<Text color="green">{file.linesAdded}</Text>/-<Text color="red">{file.linesRemoved}</Text>)</Text>;
+        const strategy = file.strategy === 'standard-diff' ? 'diff' : file.strategy;
+        const prefix = isFocused ? '> ' : '  ';
+        const colorProps = isFocused ? { bold: true, color: 'cyan' } : {};
+
+        if (reviewState.status === 'FAILED') {
+            return (
+                <Box>
+                    <Text {...colorProps}>
+                        {prefix}<Text color={ui.color}>{ui.icon} FAILED {file.path}</Text>
+                        <Text color="red">    ({reviewState.error})</Text>
+                    </Text>
+                </Box>
+            );
+        }
+
+        if (reviewState.status === 'AWAITING') {
+            return (
+                <Box>
+                    <Text {...colorProps}>
+                        {prefix}<Text color={ui.color}>{ui.icon} AWAITING {file.path}</Text>
+                        <Text color="yellow">    ({reviewState.details})</Text>
+                    </Text>
+                </Box>
+            );
+        }
+
+        if (reviewState.status === 'PENDING') {
+            return (
+                <Box>
+                    <Text {...colorProps}>
+                        {prefix}<Text color={ui.color}>{ui.icon} PENDING {file.path}</Text>
+                    </Text>
+                </Box>
+            );
+        }
+
+        if (reviewState.status === 'RE_APPLYING') {
+            return (
+                 <Box>
+                    <Text {...colorProps}>
+                        {prefix}<Text color={ui.color}>{ui.icon} RE-APPLYING... {file.path}</Text>
+                        <Text color="cyan"> (using &apos;replace&apos; strategy)</Text>
+                    </Text>
+                </Box>
+            );
+        }
+
+        return (
+            <Box>
+                <Text {...colorProps}>
+                    {prefix}<Text color={ui.color}>{ui.icon}</Text> {file.type}{' '}
+                    <Text color={typeColor(file.type)}>{file.path}</Text>{' '}
+                    {diffStats} [{strategy}]
+                </Text>
+            </Box>
+        );
+    };
+
+
+    const ScriptItemRow = ({
+        script,
+        isSelected,
+        isExpanded,
+    }: {
+        script: ScriptResult;
+        isSelected: boolean;
+        isExpanded: boolean;
+    }) => {
+        const icon = script.success ? '✓' : '✗';
+        const iconColor = script.success ? 'green' : 'red';
+        const arrow = isExpanded ? '▾' : '▸';
+        const prefix = isSelected ? '> ' : '  ';
+        
+        // Extract script type from command (e.g., "bun run test" -> "Post-Command", "bun run lint" -> "Linter")
+        const scriptType = script.command.includes('test') ? 'Post-Command' : 
+                          script.command.includes('lint') ? 'Linter' : 
+                          'Script';
+
+        return (
+            <Box>
+                <Text bold={isSelected} color={isSelected ? 'cyan' : undefined}>
+                    {prefix}<Text color={iconColor}>{icon}</Text> {scriptType}: `{script.command}` ({script.duration}s) {arrow}{' '}
+                    {script.summary}
+                </Text>
+            </Box>
+        );
+    };
+
+
+    // --- Main Component ---
+
+
+    const ReviewScreen = () => {
+        const {
+            transaction,
+            files,
+            scripts = [],
+            patchStatus,
+            selectedItemIndex,
+            bodyView,
+            scriptErrorIndex,
+            fileReviewStates,
+            numFiles,
+            approvedFilesCount,
+            totalLinesAdded,
+            totalLinesRemoved,
+            selectedBulkRepairOptionIndex,
+            selectedBulkInstructOptionIndex,
+            navigableItems,
+            navigableItemsInView,
+            viewOffset,
+            contentScrollIndex,
+            availableBodyHeight,
+            hasRejectedFiles,
+        } = useReviewScreen();
+
+        if (!transaction) {
+            return <Text>Loading review...</Text>;
+        }
+        const { hash, message = '', prompt = '', reasoning = '' } = transaction;
+        const firstLineOfMessage = message.split('\n')[0];
+
+        const renderBody = () => {
+            if (bodyView === REVIEW_BODY_VIEWS.NONE) return null;
+
+            if (bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE) {
+                return (
+                    <Box flexDirection="column">
+                        <ContentView
+                            title="COMMIT MESSAGE"
+                            content={message}
+                            scrollIndex={contentScrollIndex}
+                            maxHeight={Math.max(1, availableBodyHeight)}
+                        />
+                    </Box>
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.PROMPT) {
+                return (
+                    <Box flexDirection="column">
+                        <ContentView
+                            title="PROMPT"
+                            content={prompt}
+                            scrollIndex={contentScrollIndex}
+                            maxHeight={Math.max(1, availableBodyHeight)}
+                        />
+                    </Box>
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.REASONING) {
+                const reasoningLinesCount = reasoning.split('\n').length;
+                const visibleLinesCount = 10;
+                return (
+                    <Box flexDirection="column">
+                        <ContentView
+                            title="REASONING"
+                            content={reasoning}
+                            scrollIndex={contentScrollIndex}
+                            maxHeight={Math.max(1, availableBodyHeight)}
+                        />
+                        {reasoningLinesCount > visibleLinesCount && (
+                            <Text color="gray">
+                                Showing lines {contentScrollIndex + 1}-{Math.min(contentScrollIndex + visibleLinesCount, reasoningLinesCount)}{' '}
+                                of {reasoningLinesCount}
+                            </Text>
+                        )}
+                    </Box>
+                );
+            }
+            
+            if (bodyView === REVIEW_BODY_VIEWS.DIFF) {
+                const currentItem = navigableItems[selectedItemIndex];
+                const selectedFile = currentItem?.type === 'file' ? files.find(f => f.id === currentItem.id) : undefined;
+                if (!selectedFile) return null;
+                return (
+                    <ContentView
+                        title={`DIFF: ${selectedFile.path}`}
+                        content={selectedFile.diff}
+                        highlight="diff"
+                        isExpanded={true}
+                        scrollIndex={contentScrollIndex}
+                    />
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.SCRIPT_OUTPUT) {
+                 const currentItem = navigableItems[selectedItemIndex];
+                 const scriptItems = navigableItems.filter((i): i is { type: 'script'; id: string } => i.type === 'script');
+                 const scriptIndex = currentItem?.type === 'script'
+                    ? scriptItems.findIndex(i => i.id === currentItem.id)
+                    : -1;
+                 const selectedScript = scripts[scriptIndex] || null;
+                 if (!selectedScript) return null;
+                 
+                 const outputLines = selectedScript.output.split('\n');
+                 const errorLines = outputLines.filter((line: string) =>
+                    line.includes('Error') || line.includes('Warning'),
+                 );
+                 
+                 return (
+                    <Box flexDirection="column">
+                        <Text>
+                            {selectedScript.command.includes('lint') ? 'LINTER' : 'SCRIPT'} OUTPUT: `{selectedScript.command}`
+                        </Text>
+                        <Box marginTop={1} flexDirection="column">
+                            {outputLines.map((line: string, index: number) => {
+                                const isError = line.includes('Error');
+                                const isWarning = line.includes('Warning');
+                                const isHighlighted = errorLines[scriptErrorIndex] === line;
+                                
+                                return (
+                                    <Text 
+                                        key={index} 
+                                        color={isError ? 'red' : isWarning ? 'yellow' : undefined}
+                                        bold={isHighlighted}
+                                        backgroundColor={isHighlighted ? 'blue' : undefined}
+                                    >
+                                        {line}
+                                    </Text>
+                                );
+                            })}
+                        </Box>
+                        {errorLines.length > 0 && (
+                            <Text color="gray">
+                                Error {scriptErrorIndex + 1} of {errorLines.length} highlighted
+                            </Text>
+                        )}
+                    </Box>
+                 );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.CONFIRM_HANDOFF) {
+                return (
+                    <Box flexDirection="column" gap={1}>
+                        <Text bold>HANDOFF TO EXTERNAL AGENT</Text>
+                        <Box flexDirection="column">
+                            <Text>This action will:</Text>
+                            <Text>1. Copy a detailed prompt to your clipboard for an agentic AI.</Text>
+                            <Text>2. Mark the current transaction as &apos;Handoff&apos; and close this review.</Text>
+                            <Text>3. Assume that you and the external agent will complete the work.</Text>
+                        </Box>
+                        <Text>Relaycode will NOT wait for a new patch. This is a final action.</Text>
+                        <Text bold color="yellow">Are you sure you want to proceed?</Text>
+                    </Box>
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.BULK_REPAIR) {
+                const failedFiles = files.filter((f: FileItem) => fileReviewStates.get(f.id)?.status === 'FAILED');
+
+                return (
+                    <Box flexDirection="column" gap={1}>
+                        <Text bold>BULK REPAIR ACTION</Text>
+
+                        <Box flexDirection="column">
+                            <Text>The following {failedFiles.length} files failed to apply:</Text>
+                            {failedFiles.map((file: FileItem) => (
+                                <Text key={file.id}>- {file.path}</Text>
+                            ))}
+                        </Box>
+
+                        <Text>How would you like to proceed?</Text>
+
+                        <Box flexDirection="column">
+                            {BULK_REPAIR_OPTIONS.map((opt, i) => (
+                                <Text key={i} color={selectedBulkRepairOptionIndex === i ? 'cyan' : undefined}>
+                                    {selectedBulkRepairOptionIndex === i ? '> ' : '  '}
+                                    {opt}
+                                </Text>
+                            ))}
+                        </Box>
+                    </Box>
+                );
+            }
+
+            if (bodyView === REVIEW_BODY_VIEWS.BULK_INSTRUCT) {
+                const rejectedFiles = files.filter((f: FileItem) => fileReviewStates.get(f.id)?.status === 'REJECTED');
+
+                return (
+                    <Box flexDirection="column" gap={1}>
+                        <Text bold>BULK INSTRUCTION ACTION</Text>
+
+                        <Box flexDirection="column">
+                            <Text>The following {rejectedFiles.length} files were rejected:</Text>
+                            {rejectedFiles.map((file: FileItem) => (
+                                <Text key={file.id}>- {file.path}</Text>
+                            ))}
+                        </Box>
+                        <Box flexDirection="column" marginTop={1}>
+                            {BULK_INSTRUCT_OPTIONS.map((opt, i) => (
+                                <Text key={i} color={selectedBulkInstructOptionIndex === i ? 'cyan' : undefined}>
+                                    {selectedBulkInstructOptionIndex === i ? '> ' : '  '}
+                                    {opt}
+                                </Text>
+                            ))}
+                        </Box>
+                    </Box>
+                );
+            }
+
+            return null;
+        };
+
+        const renderFooter = () => {
+            // Contextual footer for body views
+            switch (bodyView) {
+                case REVIEW_BODY_VIEWS.COMMIT_MESSAGE:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.COMMIT_MESSAGE_VIEW}/>;
+                case REVIEW_BODY_VIEWS.PROMPT:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.PROMPT_VIEW} />;
+                case REVIEW_BODY_VIEWS.DIFF:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.DIFF_VIEW}/>;
+                case REVIEW_BODY_VIEWS.REASONING:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.REASONING_VIEW}/>;
+                case REVIEW_BODY_VIEWS.SCRIPT_OUTPUT:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.SCRIPT_OUTPUT_VIEW}/>;
+                case REVIEW_BODY_VIEWS.BULK_REPAIR:
+                    return <Text>{REVIEW_FOOTER_ACTIONS.BULK_REPAIR_VIEW.text}</Text>;
+                case REVIEW_BODY_VIEWS.BULK_INSTRUCT:
+                    return <Text>{REVIEW_FOOTER_ACTIONS.BULK_INSTRUCT_VIEW.text}</Text>;
+                case REVIEW_BODY_VIEWS.CONFIRM_HANDOFF:
+                    return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.HANDOFF_CONFIRM_VIEW}/>;
+            }
+
+            // Dynamic Main footer
+            const currentItem = navigableItems[selectedItemIndex];
+            const hasFailedFiles = Array.from(fileReviewStates.values()).some(s => s.status === 'FAILED');
+            const fileState = currentItem?.type === 'file' ? fileReviewStates.get(currentItem.id) : undefined;
+
+            const footerConfig = {
+                isFileSelected: currentItem?.type === 'file',
+                fileStatus: fileState?.status as 'FAILED' | 'REJECTED' | 'OTHER' | undefined,
+                currentItemType: currentItem?.type as 'file' | 'script' | 'reasoning' | 'prompt' | undefined,
+                hasFailedFiles,
+                hasRejectedFiles,
+                hasApprovedFiles: approvedFilesCount > 0,
+            };
+            return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.MAIN_VIEW(footerConfig)} />;
+        };
+
+        return (
+            <ScreenLayout title="REVIEW" footer={renderFooter()}>
+                {/* Navigator Section */}
+                <Box flexDirection="column" marginY={1}>
+                    <Box flexDirection="column">
+                        <Text>{hash} · {firstLineOfMessage}</Text>
+                        <Box>
+                            <Text>
+                                (<Text color="green">+{totalLinesAdded}</Text>/<Text color="red">-{totalLinesRemoved}</Text>)
+                                {' '}| {numFiles} Files · ({approvedFilesCount}/{numFiles} Appr)
+                                {' '}| Showing {viewOffset + 1}-
+                                {Math.min(viewOffset + navigableItemsInView.length, navigableItems.length)}{' '}
+                                of {navigableItems.length}
+                            </Text>
+                            {patchStatus === 'PARTIAL_FAILURE' && scripts.length === 0 && (
+                                <Text> · Scripts: SKIPPED</Text>
+                            )}
+                            {patchStatus === 'PARTIAL_FAILURE' && <Text color="red" bold> · MULTIPLE PATCHES FAILED</Text>}
+                        </Box>
+                    </Box>
+
+                    <Box flexDirection="column" marginTop={1}>
+                        <Text color={navigableItems[selectedItemIndex]?.type === 'commit_message' ? 'cyan' : undefined}>
+                            {navigableItems[selectedItemIndex]?.type === 'commit_message' ? '> ' : '  '}
+                            (M)essage {bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE ? '▾' : '▸'}{' '}
+                            {firstLineOfMessage.substring(0, 50)}...
+                        </Text>
+                        <Text color={navigableItems[selectedItemIndex]?.type === 'prompt' ? 'cyan' : undefined}>
+                            {navigableItems[selectedItemIndex]?.type === 'prompt' ? '> ' : '  '}
+                            (P)rompt ▸ {prompt.substring(0, 50)}...
+                        </Text>
+                        <Text color={navigableItems[selectedItemIndex]?.type === 'reasoning' ? 'cyan' : undefined}>
+                            {navigableItems[selectedItemIndex]?.type === 'reasoning' ? '> ' : '  '}
+                            (R)easoning ({reasoning.split('\n\n').length} steps){' '}
+                            {bodyView === REVIEW_BODY_VIEWS.REASONING ? '▾' : '▸'}{' '}
+                            {(reasoning.split('\n')[0] ?? '').substring(0, 40)}...
+                        </Text>
+                    </Box>
+                </Box>
+
+                {/* Script Results (if any) */}
+                {scripts.length > 0 && navigableItemsInView.some(i => i.type === 'script') && (
+                    <>
+                        <Box flexDirection="column" marginY={1}>
+                            {scripts.map((script: ScriptResult) => {
+                                const itemInViewIndex = navigableItemsInView.findIndex(i => i.type === 'script' && i.id === script.command);
+                                if (itemInViewIndex === -1) return null;
+                                
+                                const isSelected = selectedItemIndex === viewOffset + itemInViewIndex;
+                                return (
+                                    <ScriptItemRow
+                                        key={script.command} script={script}
+                                        isSelected={isSelected}
+                                        isExpanded={bodyView === REVIEW_BODY_VIEWS.SCRIPT_OUTPUT && isSelected}
+                                    />
+                                );
+                            })}
+                        </Box>
+                    </>
+                )}
+                
+                {/* Files Section */}
+                <Box flexDirection="column" marginY={1}>
+                    <Text bold>FILES</Text>
+                    {files.map((file: FileItem) => {
+                        const itemInViewIndex = navigableItemsInView.findIndex(i => i.type === 'file' && i.id === file.id);
+                        if (itemInViewIndex === -1) return null; // Only render if visible
+
+                        const isFocused = selectedItemIndex === viewOffset + itemInViewIndex;
+                        const reviewState = fileReviewStates.get(file.id);
+                        
+                        return (
+                            <FileItemRow key={file.id} file={file} isFocused={isFocused} reviewState={reviewState || { status: 'AWAITING' }} />
+                        );
+                    })}
+                </Box>
+
+                {/* Body Viewport */}
+                {bodyView !== REVIEW_BODY_VIEWS.NONE && (
+                    <Box marginY={1}>
+                        {renderBody()}
+                    </Box>
+                )}
+            </ScreenLayout>
+        );
+    };
+
+
+    export default ReviewScreen;
+  src/hooks/useSplashScreen.tsx: >-
+    import { useState, useEffect, useRef } from 'react';
+
+    import { useInput } from 'ink';
+
+    import { useAppStore } from '../stores/app.store';
+
+    import { UI_CONFIG } from '../config/ui.config';
+
+    import { SPLASH_TIPS } from '../constants/splash.constants';
+
+    import { useNotificationStore } from '../stores/notification.store';
+
+    import { useConfigStore } from '../stores/config.store';
+
+    import { useTransactionStore } from '../stores/transaction.store';
+
+    import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME } from
+    '../constants/fs.constants';
+
+    import { ShellService } from '../services/shell.service';
+
+
+    export const useSplashScreen = () => {
+        const showInitScreen = useAppStore(state => state.actions.showInitScreen);
+        const showDashboardScreen = useAppStore(state => state.actions.showDashboardScreen);
+        const [countdown, setCountdown] = useState<number>(UI_CONFIG.splash.initialCountdown);
+        const [visibleLogoLines, setVisibleLogoLines] = useState(0);
+        const [tip, setTip] = useState('');
+        const [updateState, setUpdateState] = useState<'checking' | 'success' | 'failed'>('checking');
+        const [updateMessage, setUpdateMessage] = useState('');
+        const [visibleSections, setVisibleSections] = useState(new Set<string>());
+        const [animationComplete, setAnimationComplete] = useState(false);
+
+        // Use a ref to manage timeouts to prevent memory leaks on fast unmount/skip
+        const timeouts = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+        const clearAllTimeouts = () => {
+            timeouts.current.forEach(clearTimeout);
+            timeouts.current = [];
+        };
+
+        const checkIfAlreadyInitialized = async () => {
+            try {
+                const config = useConfigStore.getState().config;
+                const { transactions } = useTransactionStore.getState();
+
+                // Check if config is loaded and we have transactions
+                const hasConfig = config !== null && config.projectId === 'relaycode-new';
+                const hasTransactions = transactions.length > 0;
+
+                // Check git status
+                const gitCheck = await ShellService.executeShellCommand('git rev-parse --is-inside-work-tree');
+                const hasGit = gitCheck.exitCode === 0;
+
+                return hasConfig && hasTransactions && hasGit;
+            } catch {
+                return false;
+            }
+        };
+
+        const handleSkip = async () => {
+            clearAllTimeouts();
+            setAnimationComplete(true);
+            setVisibleLogoLines(100); // A high number to show all lines
+            setVisibleSections(new Set(['tagline', 'version', 'updateCheck', 'promo', 'links']));
+            setUpdateState('success');
+            setUpdateMessage('✓ You are up to date.');
+
+            const isInitialized = await checkIfAlreadyInitialized();
+            if (isInitialized) {
+                showDashboardScreen();
+            } else {
+                showInitScreen();
+            }
+        };
+
+        const runUpdateCheck = () => {
+            setUpdateState('checking');
+            setUpdateMessage('Checking for updates...');
+            timeouts.current.push(setTimeout(() => { setUpdateState('success'); setUpdateMessage('✓ You are up to date.'); }, 1500));
+        };
+
+        useInput((input) => {
+            const lowerInput = input.toLowerCase();
+            if (lowerInput === 'v') {
+                useNotificationStore.getState().actions.show({
+                    type: 'info',
+                    title: 'Opening Link',
+                    message: 'Opening https://relay.noca.pro in your browser...',
+                });
+                return;
+            }
+            if (lowerInput === 'x') {
+                useNotificationStore.getState().actions.show({
+                    type: 'info',
+                    title: 'Opening Link',
+                    message: 'Opening X/Twitter in your browser...',
+                });
+                return;
+            }
+            if (lowerInput === 'd') {
+                useNotificationStore.getState().actions.show({
+                    type: 'info',
+                    title: 'Opening Link',
+                    message: 'Opening Discord invite in your browser...',
+                });
+                return;
+            }
+            if (lowerInput === 'g') {
+                useNotificationStore.getState().actions.show({
+                    type: 'info',
+                    title: 'Opening Link',
+                    message: 'Opening GitHub repository in your browser...',
+                });
+                return;
+            }
+            if (updateState === 'failed') {
+                if (lowerInput === 'r') {
+                    runUpdateCheck();
+                    return;
+                }
+                if (lowerInput === 's') {
+                    handleSkip();
+                    return;
+                }
+            }
+
+            // Any other key skips
+            handleSkip(); 
+        });
+
+        useEffect(() => {
+            const t = (fn: () => void, delay: number) => timeouts.current.push(setTimeout(fn, delay));
+
+            const debugState = useAppStore.getState().splashScreenDebugState;
+            if (debugState === 'update-failed') {
+                useAppStore.getState().actions.setSplashScreenDebugState('default');
+                setVisibleLogoLines(100);
+                setVisibleSections(new Set(['tagline', 'version', 'updateCheck', 'promo', 'links']));
+                setUpdateState('failed');
+                setUpdateMessage('✗ Update check failed. Please check your connection.');
+                // Skip countdown and other animations, but don't auto-skip the screen
+                setAnimationComplete(true);
+                setCountdown(999); // Prevent auto-skip via countdown
+                if (!tip) {
+                    setTip(SPLASH_TIPS[Math.floor(Math.random() * SPLASH_TIPS.length)]!);
+                }
+                return;
+            }
+
+            // Pick a random tip on mount
+            if (!tip) {
+                setTip(SPLASH_TIPS[Math.floor(Math.random() * SPLASH_TIPS.length)]!);
+            }
+
+            // 1. Animate logo
+            const logoTimer = setInterval(() => {
+                setVisibleLogoLines(l => {
+                    if (l >= 4) { // Fix: was 3, which cut off the last line of the logo
+                        clearInterval(logoTimer);
+                        
+                        // 2. Animate sections
+                        t(() => setVisibleSections(s => new Set(s).add('tagline')), 100);
+                        t(() => setVisibleSections(s => new Set(s).add('version')), 300);
+                        t(() => {
+                            setVisibleSections(s => new Set(s).add('updateCheck'));
+                            runUpdateCheck();
+                        }, 600);
+
+                        t(() => setVisibleSections(s => new Set(s).add('promo')), 800);
+                        t(() => setVisibleSections(s => new Set(s).add('links')), 1000);
+                        t(() => setAnimationComplete(true), 1200);
+
+                        return l;
+                    }
+                    return l + 1;
+                });
+            }, 80);
+
+            // Cleanup
+            return () => {
+                clearInterval(logoTimer);
+                clearAllTimeouts();
+            };
+        }, [tip]);
+
+        useEffect(() => {
+            if (!animationComplete || updateState === 'failed') return;
+
+            if (countdown <= 0) {
+                handleSkip();
+                return;
+            }
+
+            const timer = setTimeout(() => {
+                setCountdown(c => c - 1);
+            }, 1000);
+            timeouts.current.push(timer);
+
+            return () => clearTimeout(timer);
+        }, [countdown, animationComplete, updateState]);
+
+        return { countdown, visibleLogoLines, visibleSections, animationComplete, tip, updateState, updateMessage };
+    };
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 35

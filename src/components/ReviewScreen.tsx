@@ -143,7 +143,7 @@ const ReviewScreen = () => {
         return <Text>Loading review...</Text>;
     }
     const { hash, message = '', prompt = '', reasoning = '' } = transaction;
-    const firstLineOfMessage = message.split('\n')[0];
+    const firstLineOfMessage = message.split('\n')[0] ?? '';
 
     const renderBody = () => {
         if (bodyView === REVIEW_BODY_VIEWS.NONE) return null;

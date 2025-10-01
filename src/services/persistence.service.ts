@@ -173,7 +173,7 @@ const readAllStateFiles = async (cwd: string = process.cwd()): Promise<StateFile
 
     const db = getDb(cwd);
     try {
-        const records = await db.query().from('transactions').where(r => r.status !== 'pending').all();
+        const records = await db.query().from('transactions').all();
 
         if (!records) return [];
 
