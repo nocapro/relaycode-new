@@ -1,5 +1,6 @@
 import { useTransactionStore } from '../stores/transaction.store';
 import { useNotificationStore } from '../stores/notification.store';
+import { useAppStore } from '../stores/app.store';
 import { useConfigStore } from '../stores/config.store';
 import { useReviewStore } from '../stores/review.store';
 import { LoggerService } from './logger.service';
@@ -69,7 +70,27 @@ const processClipboardContent = async () => {
             return;
         }
 
-        LoggerService.debug('Valid patch detected in clipboard. Creating transaction.');
+        LoggerService.debug('Valid patch detected in clipboard. Checking for duplicates.');
+
+        // Check if transaction with this UUID already exists
+        const existingTransactions = useTransactionStore.getState().transactions;
+        const existingTransaction = existingTransactions.find(tx => tx.id === parsedResponse.control.uuid);
+
+        if (existingTransaction) {
+            LoggerService.info(`Duplicate transaction detected: ${parsedResponse.control.uuid}`);
+            useNotificationStore.getState().actions.show({
+                type: 'warning',
+                title: 'Duplicate Transaction',
+                message: `This transaction already exists (${existingTransaction.id.substring(0, 8)}...). Opening existing transaction.`,
+                duration: 4,
+            });
+
+            // Open the existing transaction instead of creating a new one
+            useReviewStore.getState().actions.load(existingTransaction.id);
+            useAppStore.getState().actions.showReviewScreen();
+            return;
+        }
+
         const newTransaction = await TransactionService.createTransactionFromParsedResponse(parsedResponse);
 
         // Add to store so it exists for the review process
