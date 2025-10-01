@@ -1,7 +1,7 @@
 import type { Transaction, ScriptResult, FileReviewStatus } from '../types/domain.types';
 import type { ApplyUpdate, SimulationResult } from '../stores/review.store';
 import { FileSystemService } from './fs.service';
-import { applyOperations as applyOperationsCore, calculateLineChanges as calculateLineChangesCore, type FileSnapshot, type StateFile } from 'relaycode-core';
+import { applyOperations as applyOperationsCore, type FileSnapshot, type StateFile } from 'relaycode-core';
 import { useReviewStore } from '../stores/review.store';
 import { ShellService } from './shell.service';
 import { getErrorMessage } from '../utils/errors';

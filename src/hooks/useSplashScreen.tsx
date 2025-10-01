@@ -4,9 +4,14 @@ import { useAppStore } from '../stores/app.store';
 import { UI_CONFIG } from '../config/ui.config';
 import { SPLASH_TIPS } from '../constants/splash.constants';
 import { useNotificationStore } from '../stores/notification.store';
+import { useConfigStore } from '../stores/config.store';
+import { useTransactionStore } from '../stores/transaction.store';
+import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME } from '../constants/fs.constants';
+import { ShellService } from '../services/shell.service';
 
 export const useSplashScreen = () => {
     const showInitScreen = useAppStore(state => state.actions.showInitScreen);
+    const showDashboardScreen = useAppStore(state => state.actions.showDashboardScreen);
     const [countdown, setCountdown] = useState<number>(UI_CONFIG.splash.initialCountdown);
     const [visibleLogoLines, setVisibleLogoLines] = useState(0);
     const [tip, setTip] = useState('');
@@ -23,14 +28,39 @@ export const useSplashScreen = () => {
         timeouts.current = [];
     };
 
-    const handleSkip = () => {
+    const checkIfAlreadyInitialized = async () => {
+        try {
+            const config = useConfigStore.getState().config;
+            const { transactions } = useTransactionStore.getState();
+
+            // Check if config is loaded and we have transactions
+            const hasConfig = config !== null && config.projectId === 'relaycode-new';
+            const hasTransactions = transactions.length > 0;
+
+            // Check git status
+            const gitCheck = await ShellService.executeShellCommand('git rev-parse --is-inside-work-tree');
+            const hasGit = gitCheck.exitCode === 0;
+
+            return hasConfig && hasTransactions && hasGit;
+        } catch {
+            return false;
+        }
+    };
+
+    const handleSkip = async () => {
         clearAllTimeouts();
         setAnimationComplete(true);
         setVisibleLogoLines(100); // A high number to show all lines
         setVisibleSections(new Set(['tagline', 'version', 'updateCheck', 'promo', 'links']));
         setUpdateState('success');
         setUpdateMessage('✓ You are up to date.');
-        showInitScreen();
+
+        const isInitialized = await checkIfAlreadyInitialized();
+        if (isInitialized) {
+            showDashboardScreen();
+        } else {
+            showInitScreen();
+        }
     };
 
     const runUpdateCheck = () => {
@@ -147,7 +177,7 @@ export const useSplashScreen = () => {
         if (!animationComplete || updateState === 'failed') return;
 
         if (countdown <= 0) {
-            showInitScreen();
+            handleSkip();
             return;
         }
 
@@ -155,9 +185,9 @@ export const useSplashScreen = () => {
             setCountdown(c => c - 1);
         }, 1000);
         timeouts.current.push(timer);
-        
+
         return () => clearTimeout(timer);
-    }, [countdown, showInitScreen, animationComplete, updateState]);
+    }, [countdown, animationComplete, updateState]);
 
     return { countdown, visibleLogoLines, visibleSections, animationComplete, tip, updateState, updateMessage };
 };
