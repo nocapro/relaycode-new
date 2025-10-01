@@ -70,7 +70,6 @@ const getErrorCount = async (linterCommand: string, cwd = process.cwd()): Promis
   return 1;
 };
 
-
 export const ShellService = {
     executeShellCommand,
     getErrorCount,

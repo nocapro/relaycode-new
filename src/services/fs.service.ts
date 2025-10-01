@@ -179,7 +179,6 @@ const applyFileSystemChanges = async (
   await Promise.all(fsPromises);
 };
 
-
 export const FileSystemService = {
     readFileContent,
     writeFileContent,

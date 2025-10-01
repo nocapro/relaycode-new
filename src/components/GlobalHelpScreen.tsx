@@ -81,7 +81,7 @@ const GlobalHelpScreen = () => {
 
     // Calculate max width needed for one column of content
     const allShortcutLines = HELP_SECTIONS.flatMap(s => 
-        s.shortcuts.map(sc => `  ${sc.key.padEnd(KEY_PADDING)} ${sc.label}`)
+        s.shortcuts.map(sc => `  ${sc.key.padEnd(KEY_PADDING)} ${sc.label}`),
     );
     const allLines = [...allShortcutLines, ...HELP_SECTIONS.map(s => s.title)];
     const maxContentWidth = Math.max(...allLines.map(line => line.length));
@@ -90,7 +90,7 @@ const GlobalHelpScreen = () => {
     // Determine optimal number of columns
     const numColumns = Math.max(1, Math.min(
         HELP_SECTIONS.length, // Don't make more columns than sections
-        Math.floor(availableWidth / (maxContentWidth + GAP))
+        Math.floor(availableWidth / (maxContentWidth + GAP)),
     ));
 
     // Distribute sections into columns

@@ -10,6 +10,7 @@ interface TransactionState {
     transactions: Transaction[];
     actions: {
         loadTransactions: () => Promise<void>;
+        enrichRecentTransactions: () => Promise<void>;
         updateTransactionStatus: (id: string, status: TransactionStatus) => void;
         updateTransaction: (id: string, updates: Partial<Transaction>) => void;
         addTransaction: (transaction: Transaction) => void;
@@ -23,6 +24,23 @@ export const useTransactionStore = create<TransactionState>((set) => ({
         loadTransactions: async () => {
             const transactions = await TransactionService.getAllTransactions();
             set({ transactions });
+
+            // Enrich recent transactions in background for better dashboard display
+            TransactionService.enrichRecentTransactions(transactions).then(enriched => {
+                set(state => ({
+                    transactions: state.transactions.length === enriched.length ? enriched : state.transactions,
+                }));
+            }).catch(() => {
+                // Silently fail enrichment - startup was successful with placeholders
+            });
+        },
+        enrichRecentTransactions: async () => {
+            const currentState = useTransactionStore.getState();
+            TransactionService.enrichRecentTransactions(currentState.transactions).then(enriched => {
+                set({ transactions: enriched });
+            }).catch(() => {
+                // Silently fail enrichment
+            });
         },
         updateTransactionStatus: (id, status) => {
             set(state => ({

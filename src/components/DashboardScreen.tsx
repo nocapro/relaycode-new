@@ -25,6 +25,11 @@ const formatTimeAgo = (timestamp: number) => {
     return `${minutes}m`;
 };
 
+const truncateMessage = (message: string, maxLength: number = 50) => {
+    if (message.length <= maxLength) return message;
+    return `${message.substring(0, maxLength - 3)}...`;
+};
+
 const ExpandedEventInfo = ({ transaction }: { transaction: Transaction }) => {
     const stats = transaction.stats;
     const files = transaction.files || [];
@@ -74,8 +79,8 @@ const EventStreamItem = React.memo(({ transaction, isSelected, isExpanded, isNew
     
     const messageNode =
         transaction.status === 'IN-PROGRESS' || transaction.status === 'COMMITTING'
-            ? <Text color={isAnimatingIn ? 'yellow' : 'cyan'}>{transaction.message}</Text>
-            : transaction.message;
+            ? <Text color={isAnimatingIn ? 'yellow' : 'cyan'}>{truncateMessage(transaction.message)}</Text>
+            : truncateMessage(transaction.message);
     
     const content = (
         <Text>
@@ -107,7 +112,7 @@ const ConfirmationContent = ({
             </Text>
             <Box flexDirection="column" paddingLeft={1} marginTop={1}>
                 {transactionsToConfirm.map(tx => (
-                    <Text key={tx.id}>- {tx.hash}: {tx.message}</Text>
+                    <Text key={tx.id}>- {tx.hash}: {truncateMessage(tx.message)}</Text>
                 ))}
             </Box>
         </Box>

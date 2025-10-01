@@ -87,7 +87,7 @@ export const createConfig = async (projectId: string, cwd: string = process.cwd(
   const defaultConfig = ConfigSchema.parse({ projectId });
 
   const configContent = {
-    $schema: "https://relay.noca.pro/schema.json",
+    $schema: 'https://relay.noca.pro/schema.json',
     ...defaultConfig,
   };
 

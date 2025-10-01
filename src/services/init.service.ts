@@ -150,10 +150,10 @@ const resumeInitializationProcess = async () => {
         await delay(300);
         if (!configFound) {
             const defaultConfig = {
-                $schema: "https://relay.noca.pro/schema.json",
+                $schema: 'https://relay.noca.pro/schema.json',
                 projectId,
                 watcher: {
-                  preferredStrategy: "auto",
+                  preferredStrategy: 'auto',
                   clipboardPollInterval: 2000,
                   enableBulkProcessing: false,
                   bulkSize: 5,
@@ -163,15 +163,15 @@ const resumeInitializationProcess = async () => {
                   autoCommit: false,
                   autoGitBranch: {
                     enabled: false,
-                    prefix: "relay/",
-                    pattern: "relay/{short_prompt}",
+                    prefix: 'relay/',
+                    pattern: 'relay/{short_prompt}',
                   },
                 },
                 patch: {
                   minFileChanges: 0,
                   maxFileChanges: 10,
-                  linter: { command: "", maxErrors: 0 },
-                  scripts: { pre: "", post: "" },
+                  linter: { command: '', maxErrors: 0 },
+                  scripts: { pre: '', post: '' },
                   autoApprove: false,
                 },
             };

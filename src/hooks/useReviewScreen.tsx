@@ -21,7 +21,7 @@ type NavigableItem =
     | { type: 'script'; id: string }
     | { type: 'file'; id: string };
 
-export const useReviewScreen = () => { // eslint-disable-line max-lines-per-function
+export const useReviewScreen = () => {  
     const store = useReviewStore();
     const {
         selectedItemIndex,

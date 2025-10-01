@@ -3,7 +3,7 @@ import { useInput } from 'ink';
 import { useDashboardStore } from '../stores/dashboard.store';
 import { useAppStore } from '../stores/app.store';
 import { useCommitStore } from '../stores/commit.store';
-import { useTransactionStore, selectTransactionsByStatus } from '../stores/transaction.store';
+import { useTransactionStore } from '../stores/transaction.store';
 import { useReviewStore } from '../stores/review.store';
 import { useDetailStore } from '../stores/detail.store';
 import { useHistoryStore } from '../stores/history.store';
@@ -20,12 +20,20 @@ export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfi
         selectedTransactionIndex,
         expandedTransactionId,
     } = useDashboardStore();
-    const transactions = useTransactionStore(s => s.transactions);
+    const allTransactions = useTransactionStore(s => s.transactions);
+
+    // Filter transactions to show only those from the last 15 minutes
+    const transactions = useMemo(() => {
+        const fifteenMinutesAgo = Date.now() - (15 * 60 * 1000);
+        return allTransactions.filter(tx => tx.timestamp > fifteenMinutesAgo);
+    }, [allTransactions]);
     const [newTransactionIds, setNewTransactionIds] = useState(new Set<string>());
     const prevTransactionIds = useRef(new Set(transactions.map(t => t.id)));
 
-    const pendingTransactions = useTransactionStore(selectTransactionsByStatus('PENDING'));
-    const appliedTransactions = useTransactionStore(selectTransactionsByStatus('APPLIED'));
+    const pendingTransactions = useMemo(() =>
+        transactions.filter(tx => tx.status === 'PENDING'), [transactions]);
+    const appliedTransactions = useMemo(() =>
+        transactions.filter(tx => tx.status === 'APPLIED'), [transactions]);
 
     const { viewOffset, viewportHeight } = useViewport({
         selectedIndex: selectedTransactionIndex,
@@ -136,7 +144,7 @@ export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfi
             const shortCwd = `.../${parentDir}/${currentDir}`;
             const gitBranch = execSync('git rev-parse --abbrev-ref HEAD').toString().trim();
             return `[${shortCwd} @ ${gitBranch}]`;
-        } catch (error) {
+        } catch {
             return '[Context unavailable]'; // Handle cases where not in a git repo, etc.
         }
     }, []);

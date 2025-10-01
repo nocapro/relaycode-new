@@ -70,7 +70,7 @@ export const useDebugLogScreen = () => {
             if (input.toLowerCase() === 'f') {
                 setMode(DEBUG_LOG_MODES.FILTER);
             }
-        }
+        },
     });
 
     const logsInView = filteredLogs.slice(viewOffset, viewOffset + viewportHeight);
