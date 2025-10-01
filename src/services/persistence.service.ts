@@ -8,6 +8,10 @@ import { LoggerService } from './logger.service';
 
 // --- Konro DB Setup (adapted from relaycode.old/src/core/db.ts) ---
 
+const isEnoentError = (error: unknown): error is NodeJS.ErrnoException => {
+  return error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT';
+};
+
 const getStateDirectory = (cwd: string = process.cwd()): string => {
   return path.join(cwd, '.relay');
 };
@@ -155,20 +159,35 @@ const readStateFile = async (uuid: string, cwd: string = process.cwd()): Promise
 const readAllStateFiles = async (cwd: string = process.cwd()): Promise<StateFile[]> => {
     const stateDir = getStateDirectory(cwd);
     try {
-        await fs.access(stateDir);
-    } catch {
-        return []; // State directory does not exist
+        const stats = await fs.stat(stateDir);
+        if (!stats.isDirectory()) {
+            LoggerService.warn(`State directory path exists but is not a directory: ${stateDir}. Treating as uninitialized.`);
+            return [];
+        }
+    } catch (error: unknown) {
+        if (isEnoentError(error)) {
+            return []; // State directory does not exist, so not initialized
+        }
+        throw error; // Other errors (permissions, etc.) should bubble up
     }
 
     const db = getDb(cwd);
-    const records = await db.query().from('transactions').where(r => r.status !== 'pending').all();
+    try {
+        const records = await db.query().from('transactions').where(r => r.status !== 'pending').all();
 
-    if (!records) return [];
+        if (!records) return [];
 
-    const validResults = records.map(toStateFile);
-    validResults.sort(sortByDateDesc);
+        const validResults = records.map(toStateFile);
+        validResults.sort(sortByDateDesc);
 
-    return validResults;
+        return validResults;
+    } catch (error: unknown) {
+        if (error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'EISDIR') {
+            LoggerService.error('Error reading state files: encountered a directory where a file was expected. Your .relay state directory might be corrupted.');
+            return [];
+        }
+        throw error;
+    }
 };
 
 const isRevertTransaction = (state: StateFile): boolean => {

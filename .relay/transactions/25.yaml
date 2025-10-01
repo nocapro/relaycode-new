@@ -1,0 +1,435 @@
+uuid: 444391ab-b97f-4424-9b24-99a384f67820
+projectId: relaycode-new
+createdAt: '2025-10-01T00:36:21.203Z'
+gitCommitMsg: >-
+  fix(persistence): Add resilience against corrupted state directory
+
+  The application crashes on startup with an `EISDIR` error, which indicates a
+  read operation was attempted on a directory. This is likely caused by
+  corruption in the `.relay` state directory, such as a state file being a
+  directory instead of a file.
+
+  This commit improves robustness in `PersistenceService.readAllStateFiles` by:
+  1. Verifying that the `.relay` state path is a directory before attempting to
+  read from it. 2. Adding a try-catch block around the database read operation
+  to gracefully handle `EISDIR` errors, logging a user-friendly message instead
+  of crashing the application.
+promptSummary: >-
+  The user is reporting an `EISDIR` error on application startup, which suggests
+  a file operation is being attempted on a directory. I will make the
+  state-loading logic more resilient to filesystem corruption.
+reasoning:
+  - >-
+    I've analyzed the error message `EISDIR: illegal operation on a directory,
+    read`. This typically occurs when a file-reading operation is attempted on a
+    directory. In the context of this application's startup sequence, this error
+    most likely originates from the `konro` database adapter trying to read
+    transaction state files from the `.relay` directory.
+  - 'The problem could be one of two things:'
+  - >-
+    1.  The `.relay` state directory path exists but is a file, causing
+    directory operations to fail.
+  - >-
+    2.  A file within the `.relay` directory structure (e.g., a transaction
+    record like `.relay/transactions/transactions/1.yaml`) has been incorrectly
+    replaced by a directory, causing a read operation to fail.
+  - 'To address this, I will make the persistence service more robust:'
+  - >-
+    1.  I'll modify `readAllStateFiles` in `src/services/persistence.service.ts`
+    to verify that the `.relay` path is a directory before proceeding.
+  - >-
+    2.  I'll wrap the database query that reads all transaction files in a
+    `try...catch` block to specifically handle `EISDIR` errors. This will
+    prevent the application from crashing and instead log a helpful error
+    message, treating it as if there are no transactions to load. This makes the
+    startup process more resilient to a corrupted state directory.
+  - 'Here is the patch:'
+operations:
+  - type: write
+    path: src/services/persistence.service.ts
+    content: >+
+      --- src/services/persistence.service.ts
+
+      +++ src/services/persistence.service.ts
+
+      @@ -6,6 +6,10 @@
+       
+       // --- Konro DB Setup (adapted from relaycode.old/src/core/db.ts) ---
+       
+      +const isEnoentError = (error: unknown): error is NodeJS.ErrnoException =>
+      {
+
+      +  return error instanceof Error && 'code' in error && (error as
+      NodeJS.ErrnoException).code === 'ENOENT';
+
+      +};
+
+      +
+       const getStateDirectory = (cwd: string = process.cwd()): string => {
+         return path.join(cwd, '.relay');
+       };
+      @@ -156,22 +160,38 @@
+       
+       const readAllStateFiles = async (cwd: string = process.cwd()): Promise<StateFile[]> => {
+           const stateDir = getStateDirectory(cwd);
+      -    try {
+
+      -        await fs.access(stateDir);
+
+      -    } catch {
+
+      -        return []; // State directory does not exist
+
+      -    }
+
+      -
+
+      -    const db = getDb(cwd);
+
+      -    const records = await db.query().from('transactions').where(r =>
+      r.status !== 'pending').all();
+
+      -
+
+      -    if (!records) return [];
+
+      -
+
+      -    const validResults = records.map(toStateFile);
+
+      -    validResults.sort(sortByDateDesc);
+
+      -
+
+      -    return validResults;
+
+      +    try {
+
+      +        const stats = await fs.stat(stateDir);
+
+      +        if (!stats.isDirectory()) {
+
+      +            LoggerService.warn(`State directory path exists but is not a
+      directory: ${stateDir}. Treating as uninitialized.`);
+
+      +            return [];
+
+      +        }
+
+      +    } catch (error: unknown) {
+
+      +        if (isEnoentError(error)) {
+
+      +            return []; // State directory does not exist, so not
+      initialized
+
+      +        }
+
+      +        throw error; // Other errors (permissions, etc.) should bubble up
+
+      +    }
+
+      +
+
+      +    const db = getDb(cwd);
+
+      +    try {
+
+      +        const records = await db.query().from('transactions').where(r =>
+      r.status !== 'pending').all();
+
+      +
+
+      +        if (!records) return [];
+
+      +
+
+      +        const validResults = records.map(toStateFile);
+
+      +        validResults.sort(sortByDateDesc);
+
+      +
+
+      +        return validResults;
+
+      +    } catch (error: unknown) {
+
+      +        if (error instanceof Error && 'code' in error && (error as
+      NodeJS.ErrnoException).code === 'EISDIR') {
+
+      +            LoggerService.error('Error reading state files: encountered a
+      directory where a file was expected. Your .relay state directory might be
+      corrupted.');
+
+      +            return [];
+
+      +        }
+
+      +        throw error;
+
+      +    }
+       };
+       
+       const isRevertTransaction = (state: StateFile): boolean => {
+           return state.reasoning.some(r => r.startsWith('Reverting transaction'));
+
+    patchStrategy: standard-diff
+snapshot:
+  src/services/persistence.service.ts: >-
+    import { konro } from 'konro';
+
+    import type { FileOperation, FileSnapshot, StateFile } from
+    'relaycode-core';
+
+    import { normalizeGitCommitMsg } from 'relaycode-core';
+
+    import path from 'path';
+
+    import { promises as fs } from 'fs';
+
+    import type { OnDemandDbContext } from 'konro';
+
+    import { LoggerService } from './logger.service';
+
+
+    // --- Konro DB Setup (adapted from relaycode.old/src/core/db.ts) ---
+
+
+    const getStateDirectory = (cwd: string = process.cwd()): string => {
+      return path.join(cwd, '.relay');
+    };
+
+
+    const relaySchema = konro.createSchema({
+      tables: {
+        transactions: {
+          id: konro.id(),
+          uuid: konro.string({ unique: true }),
+          projectId: konro.string(),
+          createdAt: konro.string(), // store as ISO string
+          linesAdded: konro.number({ optional: true }),
+          linesRemoved: konro.number({ optional: true }),
+          linesDifference: konro.number({ optional: true }),
+          gitCommitMsg: konro.string({ optional: true }),
+          gitCommittedAt: konro.string({ optional: true }),
+          promptSummary: konro.string({ optional: true }),
+          reasoning: konro.object<string[]>(),
+          operations: konro.object<FileOperation[]>(),
+          snapshot: konro.object<FileSnapshot>(),
+          approved: konro.boolean(),
+          status: konro.string(), // 'pending', 'committed', 'undone'
+        },
+      },
+      relations: () => ({}),
+    });
+
+
+    type RelaySchema = typeof relaySchema;
+
+    type TransactionRecord = RelaySchema['base']['transactions'];
+
+
+    function toStateFile(record: TransactionRecord): StateFile {
+      return record as unknown as StateFile;
+    }
+
+
+    function fromStateFile(stateFile: StateFile): Omit<TransactionRecord, 'id' |
+    'status'> {
+      if (!stateFile.uuid) {
+        throw new Error('StateFile must have a valid UUID');
+      }
+
+      return {
+        ...stateFile,
+        uuid: stateFile.uuid,
+        linesAdded: stateFile.linesAdded ?? null,
+        linesRemoved: stateFile.linesRemoved ?? null,
+        linesDifference: stateFile.linesDifference ?? null,
+        gitCommitMsg: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? null,
+        gitCommittedAt: (stateFile as any).gitCommittedAt ?? null,
+        promptSummary: stateFile.promptSummary ?? null,
+      };
+    }
+
+
+    const dbInstances = new Map<string, OnDemandDbContext<RelaySchema>>();
+
+
+    function getDb(cwd: string = process.cwd()): OnDemandDbContext<RelaySchema>
+    {
+      const resolvedCwd = path.resolve(cwd);
+      const existingInstance = dbInstances.get(resolvedCwd);
+      if (existingInstance) {
+        return existingInstance;
+      }
+
+      const dbDir = getStateDirectory(resolvedCwd);
+
+      const adapter = konro.createFileAdapter({
+        format: 'yaml',
+        perRecord: { dir: dbDir },
+        mode: 'on-demand',
+      });
+
+      const db = konro.createDatabase({ schema: relaySchema, adapter });
+      const newInstance = db as OnDemandDbContext<RelaySchema>;
+      dbInstances.set(resolvedCwd, newInstance);
+      return newInstance;
+    }
+
+
+    // --- State Management (adapted from relaycode.old/src/core/state.ts) ---
+
+
+    const sortByDateDesc = (a: { createdAt: string | Date }, b: { createdAt:
+    string | Date }) => {
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    };
+
+
+    const writePendingState = async (state: StateFile, cwd: string =
+    process.cwd()): Promise<void> => {
+      if (!state.uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(state.uuid)) {
+        LoggerService.error(`Fatal: Invalid UUID provided for writePendingState: ${state.uuid}`);
+        throw new Error(`Invalid UUID: ${state.uuid}`);
+      }
+
+      const db = getDb(cwd);
+      await db.delete('transactions').where((r) => r.uuid === state.uuid && r.status === 'pending');
+
+      const data = { ...fromStateFile(state), status: 'pending' };
+      await db.insert('transactions', data as any);
+    };
+
+
+    const updatePendingState = async (state: StateFile, cwd: string =
+    process.cwd()): Promise<void> => {
+        const db = getDb(cwd);
+        const data = fromStateFile(state);
+        const updated = await db.update('transactions').set(data as any).where({ uuid: state.uuid, status: 'pending' });
+        if (updated.length === 0) {
+            LoggerService.warn(`Could not find pending transaction with uuid ${state.uuid} to update.`);
+        }
+    };
+
+
+    const commitState = async (uuid: string, cwd: string = process.cwd()):
+    Promise<void> => {
+      const db = getDb(cwd);
+      const updated = await db.update('transactions').set({ status: 'committed' }).where({ uuid, status: 'pending' });
+
+      if (updated.length === 0) {
+        LoggerService.warn(`Could not find pending transaction with uuid ${uuid} to commit.`);
+      }
+    };
+
+
+    const hasBeenProcessed = async (uuid: string, cwd: string = process.cwd()):
+    Promise<boolean> => {
+      const db = getDb(cwd);
+      const record = await db.query().from('transactions').where({ uuid }).first();
+      // 'committed' and 'undone' transactions are considered final.
+      return !!record && (record.status === 'committed' || record.status === 'undone');
+    };
+
+
+    const deletePendingState = async (uuid: string, cwd: string =
+    process.cwd()): Promise<void> => {
+      if (!uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(uuid)) {
+        LoggerService.error(`Fatal: Invalid UUID provided for deletePendingState: ${uuid}`);
+        return;
+      }
+
+      const db = getDb(cwd);
+      // On rollback, we mark as 'undone' instead of deleting.
+      const updated = await db.update('transactions').set({ status: 'undone' }).where({ uuid, status: 'pending' });
+      if (updated.length === 0) {
+        LoggerService.debug(`Could not find pending transaction with uuid ${uuid} to mark as undone.`);
+      }
+    };
+
+
+    const readTransactionByUuid = async (uuid: string, cwd: string =
+    process.cwd()): Promise<StateFile | null> => {
+      const db = getDb(cwd);
+      const record = await db.query().from('transactions').where({ uuid }).first();
+      return record ? toStateFile(record) : null;
+    };
+
+
+    const readStateFile = async (uuid: string, cwd: string = process.cwd()):
+    Promise<StateFile | null> => {
+      const db = getDb(cwd);
+      const record = await db.query().from('transactions').where({ uuid, status: 'committed' }).first();
+      return record ? toStateFile(record) : null;
+    };
+
+
+    const readAllStateFiles = async (cwd: string = process.cwd()):
+    Promise<StateFile[]> => {
+        const stateDir = getStateDirectory(cwd);
+        try {
+            await fs.access(stateDir);
+        } catch {
+            return []; // State directory does not exist
+        }
+
+        const db = getDb(cwd);
+        const records = await db.query().from('transactions').where(r => r.status !== 'pending').all();
+
+        if (!records) return [];
+
+        const validResults = records.map(toStateFile);
+        validResults.sort(sortByDateDesc);
+
+        return validResults;
+    };
+
+
+    const isRevertTransaction = (state: StateFile): boolean => {
+        return state.reasoning.some(r => r.startsWith('Reverting transaction'));
+    };
+
+
+    const getRevertedTransactionUuid = (state: StateFile): string | null => {
+        for (const r of state.reasoning) {
+            const match = r.match(/^Reverting transaction ([\w-]+)\./);
+            if (match && match[1]) {
+                return match[1];
+            }
+        }
+        return null;
+    };
+
+
+    const updateStateFileStatus = async (uuid: string, status: string, cwd:
+    string = process.cwd()): Promise<void> => {
+        const db = getDb(cwd);
+        const updated = await db.update('transactions').set({ status }).where({ uuid });
+        if (updated.length === 0) {
+            LoggerService.warn(`Could not find transaction with uuid ${uuid} to update status to '${status}'.`);
+        }
+    };
+
+
+    export const PersistenceService = {
+        writePendingState,
+        updatePendingState,
+        commitState,
+        deletePendingState,
+        hasBeenProcessed,
+        readAllStateFiles,
+        readStateFile,
+        readTransactionByUuid,
+        isRevertTransaction,
+        getRevertedTransactionUuid,
+        updateStateFileStatus,
+    };
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 25
