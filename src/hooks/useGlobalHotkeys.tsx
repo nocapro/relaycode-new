@@ -35,7 +35,7 @@ export const useGlobalHotkeys = ({ isActive }: { isActive: boolean }) => {
         }
 
         if (key.ctrl && input === 'v') {
-            ClipboardService.processClipboardContent();
+            ClipboardService.processCurrentClipboard();
             return;
         }
 

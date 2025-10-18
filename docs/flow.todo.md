@@ -1,3 +1,12 @@
+current relaycode-tui project UI has been approved as prototyping simulation
+
+so lets make the program backend production ready, no mock, no simulation, all real. all without causing UI regression. start with dashboard screen
+
+important:
+
+1. relaycode.old is the old production version for you to see the backend and flow logic as bare minimum implementation
+2. use HOF, no OOP no classes.
+3. docs/relaycode-tui/dashboard-screen.readme.md is your guardrails for UI and UX
 
 
 === DONE
@@ -10,7 +19,7 @@ currently, on parse llm response, the transaction is not yet applied but in revi
 
 the apply process should be able to monitor by user via review processing screen but current is the processing screen so fast user cannot enjoy the step by step animations
 
-===
+=== DONE
 
 - review screen: user cannot see the diff by D/Ent, and git message in header should be truncated at one liner
 

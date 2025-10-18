@@ -1,23 +1,39 @@
-import { sleep } from '../utils';
 import { useTransactionStore, selectTransactionsByStatus } from '../stores/transaction.store';
 import { LoggerService } from './logger.service';
+import { PersistenceService } from './persistence.service';
 
 const approveAll = async () => {
     LoggerService.info('Starting bulk approval process...');
     const pendingTransactions = selectTransactionsByStatus('PENDING')(useTransactionStore.getState());
-    const pendingTxIds = pendingTransactions.map(tx => tx.id);
-    LoggerService.debug(`Found ${pendingTxIds.length} pending transactions to approve.`);
-    const { updateTransactionStatus } = useTransactionStore.getState().actions;
-    pendingTxIds.forEach(id => {
-        updateTransactionStatus(id, 'IN-PROGRESS');
-        LoggerService.debug(`Transaction ${id} status set to IN-PROGRESS.`);
+
+    if (pendingTransactions.length === 0) {
+        LoggerService.info('No pending transactions to approve.');
+        return;
+    }
+
+    const { updateTransaction } = useTransactionStore.getState().actions;
+
+    LoggerService.debug(`Found ${pendingTransactions.length} pending transactions to approve.`);
+
+    // Set all to IN-PROGRESS for responsive UI
+    pendingTransactions.forEach(tx => {
+        updateTransaction(tx.id, { status: 'IN-PROGRESS' });
     });
 
-    await sleep(2000); // Simulate approval process
+    // Process each transaction
+    for (const tx of pendingTransactions) {
+        try {
+            await PersistenceService.commitState(tx.id);
+            updateTransaction(tx.id, { status: 'APPLIED', timestamp: Date.now() });
+            LoggerService.info(`Transaction ${tx.hash} approved and committed.`);
+        } catch (error) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            LoggerService.error(`Failed to approve transaction ${tx.id}: ${errorMessage}`);
+            updateTransaction(tx.id, { status: 'FAILED', error: errorMessage });
+        }
+    }
 
-    // Mark them as applied
-    pendingTxIds.forEach(id => updateTransactionStatus(id, 'APPLIED'));
-    LoggerService.info(`Bulk approval complete. ${pendingTxIds.length} transactions applied.`);
+    LoggerService.info(`Bulk approval complete. ${pendingTransactions.length} transactions processed.`);
 };
 
 export const DashboardService = {

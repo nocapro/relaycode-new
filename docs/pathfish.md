@@ -1,245 +1,100 @@
+Right, the current setup is trying to be too clever. It's conflating "pending user review" with "crashed during processing," leading to that jarring startup experience. A `PENDING` transaction should just sit there on the dashboard until the user explicitly decides to deal with it.
+
+We need to rip out that "helpful" auto-resume logic and fix the state machine. The user, not the app, should be the one to kick off the patch processing from the Review screen. Startup should be sacred: always Splash, then Dashboard.
+
+Here's the plan to make the startup predictable and put the user back in the driver's seat.
+
 ```yaml
 plan:
-  uuid: '9b8a1c7d-3f0e-4b6a-8d1e-5a7c8b2f0a9b'
+  uuid: 'a8e1b4c2-9d3f-4a1e-8b6c-0f5d7e2c9b1a'
   status: 'todo'
-  title: 'Refactor TUI Backend to be Production-Ready'
+  title: 'Refactor Startup Flow: No More Surprise Processing'
   introduction: |
-    This plan outlines the comprehensive refactoring of the relaycode-tui backend, transitioning it from a mocked simulation to a production-grade application. The core objective is to replace all simulated logic with real implementations for file system operations, state persistence, and external script execution, ensuring no UI regressions in the process.
+    The current application architecture includes a "resiliency" feature that automatically resumes processing for any `PENDING` transactions found on startup. While well-intentioned, this creates a confusing and unpredictable user experience, making it seem like a bug. The user correctly points out that a `PENDING` transaction is one awaiting user action, not one that has failed mid-process.
 
-    We will draw inspiration and proven logic from the `relaycode.old` codebase, adapting its functional, non-OOP patterns to the TUI's more advanced, non-atomic transaction model. The TUI's granular review capabilities—allowing for individual file approval, rejection, and repair—necessitate a more sophisticated backend than the old CLI's atomic rollback system. This refactor will introduce a robust service layer to handle these complexities.
-
-    The strategy involves a bottom-up approach. We will first establish foundational services for filesystem, shell, and configuration. Upon this, we'll build a `PersistenceService` using KonroDB for state management and a `PatchService` to orchestrate the entire patch application lifecycle. State stores will be rewired to use these new services, making the transition transparent to the UI components. The final result will be a stable, real-world application ready for users.
+    This refactoring will decouple state loading from action-triggering. We will eliminate the auto-processing logic entirely, ensuring the application *always* boots to the Splash screen and then the Dashboard. The responsibility for initiating the patch application process will be moved to its correct place: the user explicitly approving the changes on the Review screen. This will create a predictable startup flow and a more intuitive state model.
   parts:
-    - uuid: 'a1b2c3d4-e5f6-7890-1234-567890abcdef'
+    - uuid: 'b3d2c1a0-5e6f-4d7g-9h8i-1j2k3l4m5n6o'
       status: 'todo'
-      name: 'Part 1: Foundational Service Layer Implementation'
+      name: 'Part 1: Nuke the Auto-Resume Logic on Startup'
       reason: |
-        To build a production-ready application, we must first replace the core simulated interactions with the operating system. This part establishes a solid foundation of services for filesystem, shell execution, configuration management, and data persistence, adapting proven logic from `relaycode.old`.
+        The root cause of the unexpected behavior is the `loadTransactions` action attempting to be "smart" by processing pending transactions. This is the primary target for our refactor. Removing this ensures that loading data is a passive operation and doesn't trigger side effects that change the UI state.
       steps:
-        - uuid: '1c0d8f5e-9e8d-4f7b-9c7a-6b5e4d3c2b1a'
+        - uuid: 'c4e3d2b1-6f7g-4e8h-9i9j-2k3l4m5n6o7p'
           status: 'todo'
-          name: '1. Refactor PersistenceService with Production Logic'
+          name: '1. Remove Auto-Processing from Transaction Loading'
           reason: |
-            The existing `PersistenceService` is a stub. This step will replace its contents with the production-ready KonroDB setup from `relaycode.old/src/core/db.ts` and state management logic from `relaycode.old/src/core/state.ts` to handle reading and writing transaction data to the `.relay` directory.
-          files:
-            - 'src/services/persistence.service.ts'
-          operations:
-            - "In `persistence.service.ts`, gut the existing content and replace it with a consolidated version of `relaycode.old/src/core/db.ts` (for KonroDB schema, setup, and type conversions) and `relaycode.old/src/core/state.ts` (for state management functions like `writePendingState`, `commitState`, `deletePendingState`, `hasBeenProcessed`, `readAllStateFiles`)."
-            - "Ensure all exported functions are part of the `PersistenceService` object."
-            - "Integrate `LoggerService` for logging warnings and errors, replacing direct `console` or `logger` calls from the old codebase."
-            - "Ensure all functions that interact with the filesystem accept an optional `cwd` parameter."
-        - uuid: '2d1e9f6f-8d7c-4e6a-8b6b-5c4d3e2b1a0b'
-          status: 'todo'
-          name: '2. Refactor and Solidify Core Services'
-          reason: |
-            The existing `fs.service.ts`, `shell.service.ts`, and `config.service.ts` are stubs or partial implementations. They need to be aligned with the robust implementations from `relaycode.old` to handle real-world scenarios correctly.
-          files:
-            - 'src/services/fs.service.ts'
-            - 'src/services/shell.service.ts'
-            - 'src/services/config.service.ts'
-            - 'src/stores/config.store.ts'
-          operations:
-            - "In `fs.service.ts`, ensure the implementations of `readFileContent`, `writeFileContent`, `deleteFile`, `renameFile`, etc., are robust and mirror the logic in `relaycode.old/src/utils/fs.ts`."
-            - "In `fs.service.ts`, add `applyFileSystemChanges` to handle the physical application of operations (writes, deletes, renames), centralizing logic from `relaycode.old/src/core/transaction.ts`."
-            - "In `shell.service.ts`, verify the implementation of `executeShellCommand` and `getErrorCount` against `relaycode.old/src/utils/shell.ts`."
-            - "In `config.service.ts`, add a `getDefaultConfig` function, adapted from `relaycode.old/src/core/config.ts`, to provide a fallback configuration."
-            - "In `config.store.ts`, update `initializeConfig` to handle the case where a config file is not found, potentially by using `getDefaultConfig` or setting a null state gracefully."
-        - uuid: '3e2f0a7a-7c6b-4d5b-7a5a-4b3d2e1a0b9c'
-          status: 'todo'
-          name: '3. Refactor TransactionService for Real Data Transformation'
-          reason: |
-            The current `TransactionService` is a placeholder. This step will implement the real logic for adapting the persisted `StateFile` format to the TUI's `Transaction` domain type, and for creating new transactions from parsed LLM responses.
-          files:
-            - 'src/services/transaction.service.ts'
-          operations:
-            - "In `transaction.service.ts`, refactor the `stateFileToTransaction` function to correctly convert a `StateFile` from `PersistenceService` into a `Transaction` object. This involves using `relaycode-core`'s `applyOperationsCore` and `calculateLineChanges` to compute diffs, stats, and file items in memory."
-            - "Refactor `createTransactionFromParsedResponse` to take a `ParsedLLMResponse` and generate a complete `Transaction` object. This includes creating a file snapshot using `FileSystemService` and calculating stats."
-            - "Ensure `getAllTransactions` correctly uses `PersistenceService.readAllStateFiles` and maps the results using `stateFileToTransaction`."
-      context_files:
-        compact:
-          - 'src/services/persistence.service.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/services/fs.service.ts'
-          - 'src/services/shell.service.ts'
-          - 'src/services/config.service.ts'
-        medium:
-          - 'src/services/persistence.service.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/services/fs.service.ts'
-          - 'src/services/shell.service.ts'
-          - 'src/services/config.service.ts'
-          - 'src/stores/config.store.ts'
-          - 'relaycode.old/src/core/db.ts'
-          - 'relaycode.old/src/core/state.ts'
-          - 'relaycode.old/src/core/transaction.ts'
-        extended:
-          - 'src/services/persistence.service.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/services/fs.service.ts'
-          - 'src/services/shell.service.ts'
-          - 'src/services/config.service.ts'
-          - 'src/stores/config.store.ts'
-          - 'src/types/domain.types.ts'
-          - 'relaycode.old/src/core/db.ts'
-          - 'relaycode.old/src/core/state.ts'
-          - 'relaycode.old/src/core/transaction.ts'
-          - 'relaycode.old/src/utils/fs.ts'
-          - 'relaycode.old/src/utils/shell.ts'
-    - uuid: 'b4c5d6e7-f890-1234-5678-90abcdef1234'
-      status: 'todo'
-      name: 'Part 2: Implement Real Patch Application Logic'
-      reason: |
-        The core of the refactor is replacing the simulated patch application process. This part introduces a `PatchService` that orchestrates the real, multi-step process of applying a patch to the filesystem, providing real-time feedback to the UI. It also rewires the stores to use this service.
-      steps:
-        - uuid: '4f3a1b8b-6b5a-4c4b-6a4a-3b2d1e0b9c8d'
-          status: 'todo'
-          name: '1. Refactor PatchService with Real Implementation'
-          reason: |
-            The existing `PatchService` is a placeholder. It needs to be replaced with the main `applyPatch` async generator, which handles the entire lifecycle of applying a transaction, including running scripts, snapshotting, filesystem changes, and rolling back on failure.
-          files:
-            - 'src/services/patch.service.ts'
-          operations:
-            - "In `patch.service.ts`, refactor the `applyPatch` async generator. This function's structure will mirror the logic in `relaycode.old/src/core/transaction.ts`'s `_processPatch` function."
-            - "Use `PersistenceService` to check if a transaction `uuid` has been processed."
-            - "Use `ShellService` to run `pre` and `post` command scripts from the config."
-            - "Use `FileSystemService` to `createSnapshot`, and `PersistenceService` to `writePendingState`."
-            - "Use `relaycode-core/applyOperationsCore` for in-memory calculations, then `FileSystemService.applyFileSystemChanges` to write to disk."
-            - "Use `ShellService` to run the linter and get an error count."
-            - "On any failure, orchestrate a rollback: use `FileSystemService.restoreSnapshot` and `PersistenceService.deletePendingState` (which marks as 'undone')."
-            - "`yield` `ApplyUpdate` objects at each stage to inform the UI of progress (e.g., `{ type: 'UPDATE_STEP', ... }`)."
-            - "`return` a `SimulationResult` object containing the final status, file review states, and any script results."
-        - uuid: '5a4b2c9c-5a4b-4b3b-5a3a-2b1d0e9c8d7e'
-          status: 'todo'
-          name: '2. Rewire Stores to Use Real Services'
-          reason: |
-            The `TransactionStore` and `ReviewStore` currently rely on mock data and services. They must be updated to use the new `TransactionService` and `PatchService` to reflect real application state.
+            This is the core of the fix. We need to prevent `loadTransactions` from doing anything other than loading transactions into the store. The logic that loops through pending transactions and calls `startProcessing` must be removed.
           files:
             - 'src/stores/transaction.store.ts'
+          operations:
+            - "In `loadTransactions`, locate the entire `for (const tx of pendingTransactions)` loop."
+            - "Delete the entire loop block. The action should now only fetch transactions and set them in the state, plus the background enrichment."
+
+    - uuid: 'd5f4e3c2-7g8h-4f9i-9j0k-3l4m5n6o7p8q'
+      status: 'todo'
+      name: 'Part 2: Re-architect the Approval and Processing Flow'
+      reason: |
+        With auto-processing gone, we need to wire up the user's "Approve" action on the Review screen to correctly trigger the processing flow. Currently, the `approve` action prematurely marks the transaction as 'APPLIED' without showing the processing steps. We will fix this to provide the correct user experience.
+      steps:
+        - uuid: 'e6a5f4d3-8h9i-4g0j-9k1l-4m5n6o7p8q9r'
+          status: 'todo'
+          name: '1. Redefine the Approve Action''s Role'
+          reason: |
+            The `approve` action in `review.store.ts` should be the trigger for the patch application process, not the final step. It should delegate to `startProcessing`.
+          files:
             - 'src/stores/review.store.ts'
           operations:
-            - "In `transaction.store.ts`, replace the call to the mock service in `loadTransactions` with `TransactionService.getAllTransactions`."
-            - "In `review.store.ts`, completely refactor the `startProcessing` action."
-            - "Inside `startProcessing`, call the now-real `PatchService.applyPatch` generator."
-            - "Iterate through the generator, processing the `yield`ed `ApplyUpdate` objects to update the store's `applySteps` state in real-time."
-            - "When the generator is `done`, take its return value (`SimulationResult`) and use it to set the final `patchStatus`, `fileReviewStates`, and update the transaction with `scriptResults`."
-            - "Update the `approve` action in `review.store.ts` to call `PersistenceService.commitState`."
-      context_files:
-        compact:
-          - 'src/services/patch.service.ts'
-          - 'src/stores/review.store.ts'
-          - 'src/stores/transaction.store.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/services/persistence.service.ts'
-        medium:
-          - 'src/services/patch.service.ts'
-          - 'src/stores/review.store.ts'
-          - 'src/stores/transaction.store.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/services/persistence.service.ts'
-          - 'src/services/fs.service.ts'
-          - 'src/services/shell.service.ts'
-          - 'relaycode.old/src/core/transaction.ts'
-        extended:
-          - 'src/services/patch.service.ts'
-          - 'src/stores/review.store.ts'
-          - 'src/stores/transaction.store.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/services/persistence.service.ts'
-          - 'src/services/fs.service.ts'
-          - 'src/services/shell.service.ts'
-          - 'relaycode.old/src/core/transaction.ts'
-          - 'src/types/domain.types.ts'
-          - 'src/types/config.types.ts'
-    - uuid: 'c7d8e9f0-a1b2-3456-7890-bcdef1234567'
-      status: 'todo'
-      name: 'Part 3: Final Integration and Cleanup'
-      reason: |
-        With the core backend logic in place, this part focuses on integrating the remaining services, removing all traces of mock data, and ensuring the application starts and runs correctly with the new, real backend.
-      steps:
-        - uuid: '6b5c3d0d-4b3a-4a2b-4a2a-1a0e9c8d7e6f'
-          status: 'todo'
-          name: '1. Refactor Clipboard and Review Services'
-          reason: |
-            These services contain the last pieces of simulation logic. They need to be updated to use the new transaction creation and patch application flows.
-          files:
-            - 'src/services/clipboard.service.ts'
-            - 'src/services/review.service.ts'
-            - 'src/services/copy.service.ts'
-          operations:
-            - "In `clipboard.service.ts`, update `processClipboardContent` to use `TransactionService.createTransactionFromParsedResponse` to build a new transaction."
-            - "After creating the transaction, it should be added to `TransactionStore` and then kick off the real application flow by calling `useReviewStore.getState().actions.startProcessing(newTransaction.id)`."
-            - "In `review.service.ts`, remove the mock `startPatchApplicationProcess` generator and other simulation helpers like `runBulkReapply`. Its real logic is now in `PatchService` and `review.store.ts`."
-            - "Update `performHandoff` in `review.service.ts` to use `PersistenceService` to update the transaction status."
-            - "In `copy.service.ts`, replace any mocked `getData` functions (e.g., for YAML output) with calls to `PersistenceService` to fetch the real `StateFile`."
-        - uuid: '7c6d4e1e-3a2b-491a-3919-09f8e7d6c5b4'
-          status: 'todo'
-          name: '2. Remove Mock Data and Update Entrypoint'
-          reason: |
-            To complete the transition, all mock data files must be deleted, and the application's entry point (`index.tsx`) must be updated to reflect the new, real data flows, especially for debug flags.
-          files:
-            - 'src/data/mocks.ts'
-            - 'index.tsx'
-          operations:
-            - "Delete the file `src/data/mocks.ts`."
-            - "Update `index.tsx` to remove any imports from `mocks.ts`."
-            - "Review and update the `debug-screen` commands. For example, `'ReviewScreen'` can no longer just load mock data; it will need to start with a real transaction from disk or trigger the processing flow to arrive at that state."
-      context_files:
-        compact:
-          - 'src/services/clipboard.service.ts'
-          - 'src/services/review.service.ts'
-          - 'src/services/copy.service.ts'
-          - 'index.tsx'
-        medium:
-          - 'src/services/clipboard.service.ts'
-          - 'src/services/review.service.ts'
-          - 'src/services/copy.service.ts'
-          - 'index.tsx'
-          - 'src/data/mocks.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/stores/review.store.ts'
-        extended:
-          - 'src/services/clipboard.service.ts'
-          - 'src/services/review.service.ts'
-          - 'src/services/copy.service.ts'
-          - 'index.tsx'
-          - 'src/data/mocks.ts'
-          - 'src/services/transaction.service.ts'
-          - 'src/stores/review.store.ts'
-          - 'src/stores/transaction.store.ts'
-  conclusion: |
-    Upon completion of this refactoring plan, the relaycode-tui application will have a fully functional, production-ready backend. All simulated data and logic will be replaced with real filesystem interactions, state persistence, and process execution, driven by a robust service layer.
+            - "Locate the `approve` action in `review.store.ts`."
+            - "Remove the existing logic that calls `PersistenceService.commitState` and `useTransactionStore...updateTransactionStatus`."
+            - "Replace it with a single call to `get().actions.startProcessing(selectedTransactionId)`. This makes 'approving' mean 'let's start the process of applying this patch'."
 
-    The new architecture, inspired by `relaycode.old` but evolved for the TUI's needs, will provide a stable and extensible foundation. The separation of concerns between services, stores, and UI components will enhance maintainability and testability. Most importantly, the user experience will be elevated from a simulation to a powerful, real-world tool for code modification, with no regressions from the prototyped UI.
+        - uuid: 'f7b6g5e4-9i0j-4h1k-9l2m-5n6o7p8q9r0s'
+          status: 'todo'
+          name: '2. Make Processing Handle State Transitions'
+          reason: |
+            Now that `startProcessing` is the main workflow, it needs to be responsible for updating the transaction's final state to `APPLIED` upon success, and then navigating the user back to the dashboard.
+          files:
+            - 'src/stores/review.store.ts'
+          operations:
+            - "In `startProcessing` within `review.store.ts`, find where `simulationResult` is received after the generator loop."
+            - "Inside this block, add a conditional check: `if (simulationResult.patchStatus === 'SUCCESS')`."
+            - "Inside the `if` block, move the logic that was previously in the `approve` action: call `PersistenceService.commitState(transactionId)` and `useTransactionStore.getState().actions.updateTransactionStatus(transactionId, 'APPLIED')`."
+            - "After the `if` block (or after the entire processing logic), change the final navigation call from `showReviewScreen()` to `useAppStore.getState().actions.showDashboardScreen()`. This ensures the user is returned to the dashboard after processing completes, regardless of success or failure."
+
+        - uuid: 'a8c7h6f5-0j1k-4i2l-9m3n-6o7p8q9r0s1t'
+          status: 'todo'
+          name: '3. Clean Up UI Trigger'
+          reason: |
+            The UI component `useReviewScreen` currently has logic to navigate to the dashboard after approving. Since the store now handles this navigation, we can simplify the UI hook.
+          files:
+            - 'src/hooks/useReviewScreen.tsx'
+          operations:
+            - "In `handleMainNavigationInput`, find the `if (input.toLowerCase() === 'a')` block."
+            - "Inside this block, remove the `showDashboardScreen()` call. The `approve()` action in the store now handles the entire workflow, including final navigation."
+
+  conclusion: |
+    This refactor fundamentally improves the application's startup predictability and state management. By removing the aggressive auto-processing logic, `bun start` will consistently lead to the Dashboard, providing a stable and expected entry point for the user.
+
+    The approval flow is now architecturally sound. The user's intent to "Approve" on the Review screen correctly initiates the visual patch application process. The store now manages the entire lifecycle—from processing to final state update and UI navigation—creating a more robust and maintainable system. The user is firmly in control, and the "magic" behavior is eliminated.
   context_files:
     compact:
-      - 'src/stores/review.store.ts'
-      - 'src/services/patch.service.ts'
-      - 'src/services/persistence.service.ts'
-      - 'src/services/transaction.service.ts'
-      - 'relaycode.old/src/core/transaction.ts'
-    medium:
-      - 'src/stores/review.store.ts'
-      - 'src/services/patch.service.ts'
-      - 'src/services/persistence.service.ts'
-      - 'src/services/transaction.service.ts'
-      - 'src/services/fs.service.ts'
-      - 'src/services/shell.service.ts'
-      - 'relaycode.old/src/core/transaction.ts'
-      - 'relaycode.old/src/core/state.ts'
-      - 'relaycode.old/src/core/db.ts'
-    extended:
-      - 'src/stores/review.store.ts'
-      - 'src/services/patch.service.ts'
-      - 'src/services/persistence.service.ts'
-      - 'src/services/transaction.service.ts'
-      - 'src/services/fs.service.ts'
-      - 'src/services/shell.service.ts'
-      - 'src/services/clipboard.service.ts'
-      - 'src/services/config.service.ts'
       - 'src/stores/transaction.store.ts'
-      - 'relaycode.old/src/core/transaction.ts'
-      - 'relaycode.old/src/core/state.ts'
-      - 'relaycode.old/src/core/db.ts'
-      - 'relaycode.old/src/utils/fs.ts'
-      - 'relaycode.old/src/utils/shell.ts'
+      - 'src/stores/review.store.ts'
+      - 'src/hooks/useReviewScreen.tsx'
+    medium:
+      - 'src/stores/transaction.store.ts'
+      - 'src/stores/review.store.ts'
+      - 'src/hooks/useReviewScreen.tsx'
+      - 'src/stores/app.store.ts'
+      - 'src/services/persistence.service.ts'
+    extended:
+      - 'src/stores/transaction.store.ts'
+      - 'src/stores/review.store.ts'
+      - 'src/hooks/useReviewScreen.tsx'
+      - 'src/stores/app.store.ts'
+      - 'src/services/persistence.service.ts'
+      - 'src/services/patch.service.ts'
+      - 'index.tsx'
+      - 'src/components/ReviewScreen.tsx'
 ```

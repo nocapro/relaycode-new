@@ -1,0 +1,733 @@
+uuid: 489f0a20-a612-421b-857c-d38a0c20f4c0
+projectId: relaycode-new
+createdAt: '2025-10-01T04:38:51.252Z'
+gitCommitMsg: >-
+  feat(dashboard): Implement production-ready backend logic
+
+  This commit transitions the dashboard backend from a prototype simulation to a
+  production-ready implementation.
+
+  - Replaces the mock `approveAll` function in `DashboardService` with real
+  logic that persists transaction state changes. - Implements a clipboard
+  watcher in `ClipboardService` to automatically detect and process new patches,
+  making the "LISTENING" status functional. - Connects the dashboard's
+  "Pause/Resume" UI action to control the clipboard watcher. - The watcher is
+  now started on application launch. - The clipboard processing flow is now
+  non-intrusive, silently ignoring duplicates and non-patch content suitable for
+  a background service.
+promptSummary: >-
+  The user wants to make the relaycode-tui backend production-ready, starting
+  with the dashboard screen. This involves removing mocks and implementing real
+  logic based on the `relaycode.old` reference implementation.
+reasoning:
+  - >-
+    This is a great initiative. Moving from a prototype to a production-ready
+    backend is a critical step. I will focus on implementing the real logic for
+    the dashboard, starting with the "Approve All" functionality and then
+    integrating a clipboard watcher to make the "LISTENING" status functional,
+    all while preserving the existing user experience.
+  - 'Here are the changes I''m going to make:'
+  - >-
+    1.  **Implement Real "Approve All" Logic**: I'll replace the simulated
+    approval process in `DashboardService` with the actual logic. When "Approve
+    All" is triggered, I will iterate through all `PENDING` transactions, commit
+    their state to the persistence layer, and update their status to `APPLIED`
+    in the UI.
+  - >-
+    2.  **Introduce a Clipboard Watcher**: To bring the `LISTENING`/`PAUSED`
+    status on the dashboard to life, I will implement a clipboard watcher within
+    `ClipboardService`. This watcher will poll the clipboard for new patches,
+    validate them, and automatically initiate the review process, mimicking the
+    core behavior of the original `relaycode` CLI.
+  - >-
+    3.  **Connect Watcher to UI Controls**: The `togglePause` action in the
+    dashboard store will be updated to start and stop the new clipboard watcher,
+    providing users with direct control over the background monitoring process.
+  - >-
+    4.  **Refine Patch Processing Flow**: I will adjust `ClipboardService` to
+    handle incoming patches from the watcher gracefully, ensuring it checks for
+    project ID mismatches and duplicate transactions silently without disrupting
+    the user with unnecessary notifications or screen changes.
+  - Let's begin.
+  - '### 1. Implement Real "Approve All"'
+  - >-
+    First, I'll replace the mock implementation in `dashboard.service.ts` with
+    one that uses the `PersistenceService` to commit transactions.
+  - '### 2. Implement and Integrate Clipboard Watcher'
+  - >-
+    Next, I'll implement the clipboard watcher and integrate it into the
+    application lifecycle.
+  - >-
+    First, I'll add the watcher logic to `clipboard.service.ts`, adapting it
+    from `relaycode.old` to be non-intrusive.
+  - >-
+    Now, I'll connect the pause/resume functionality on the dashboard to control
+    the watcher.
+  - >-
+    Finally, I'll ensure the clipboard watcher starts when the application
+    launches.
+  - >-
+    These changes make the dashboard screen's backend functionality
+    production-ready by implementing real transaction approval and clipboard
+    monitoring, directly addressing the core of your request.
+operations:
+  - type: write
+    path: src/services/dashboard.service.ts
+    content: >+
+      --- src/services/dashboard.service.ts
+
+      +++ src/services/dashboard.service.ts
+
+      @@ -1,23 +1,38 @@
+
+      -import { sleep } from '../utils';
+       import { useTransactionStore, selectTransactionsByStatus } from '../stores/transaction.store';
+       import { LoggerService } from './logger.service';
+      +import { PersistenceService } from './persistence.service';
+       
+       const approveAll = async () => {
+           LoggerService.info('Starting bulk approval process...');
+           const pendingTransactions = selectTransactionsByStatus('PENDING')(useTransactionStore.getState());
+      -    const pendingTxIds = pendingTransactions.map(tx => tx.id);
+
+      -    LoggerService.debug(`Found ${pendingTxIds.length} pending
+      transactions to approve.`);
+
+      -    const { updateTransactionStatus } =
+      useTransactionStore.getState().actions;
+
+      -    pendingTxIds.forEach(id => {
+
+      -        updateTransactionStatus(id, 'IN-PROGRESS');
+
+      -        LoggerService.debug(`Transaction ${id} status set to
+      IN-PROGRESS.`);
+
+      +
+
+      +    if (pendingTransactions.length === 0) {
+
+      +        LoggerService.info('No pending transactions to approve.');
+
+      +        return;
+
+      +    }
+
+      +
+
+      +    const { updateTransaction } = useTransactionStore.getState().actions;
+
+      +
+
+      +    LoggerService.debug(`Found ${pendingTransactions.length} pending
+      transactions to approve.`);
+
+      +
+
+      +    // Set all to IN-PROGRESS for responsive UI
+
+      +    pendingTransactions.forEach(tx => {
+
+      +        updateTransaction(tx.id, { status: 'IN-PROGRESS' });
+           });
+       
+      -    await sleep(2000); // Simulate approval process
+
+      +    // Process each transaction
+
+      +    for (const tx of pendingTransactions) {
+
+      +        try {
+
+      +            await PersistenceService.commitState(tx.id);
+
+      +            updateTransaction(tx.id, { status: 'APPLIED', timestamp:
+      Date.now() });
+
+      +            LoggerService.info(`Transaction ${tx.hash} approved and
+      committed.`);
+
+      +        } catch (error) {
+
+      +            const errorMessage = error instanceof Error ? error.message :
+      String(error);
+
+      +            LoggerService.error(`Failed to approve transaction ${tx.id}:
+      ${errorMessage}`);
+
+      +            updateTransaction(tx.id, { status: 'FAILED', error:
+      errorMessage });
+
+      +        }
+
+      +    }
+       
+      -    // Mark them as applied
+
+      -    pendingTxIds.forEach(id => updateTransactionStatus(id, 'APPLIED'));
+
+      -    LoggerService.info(`Bulk approval complete. ${pendingTxIds.length}
+      transactions applied.`);
+
+      +    LoggerService.info(`Bulk approval complete.
+      ${pendingTransactions.length} transactions processed.`);
+       };
+       
+       export const DashboardService = {
+
+    patchStrategy: standard-diff
+  - type: write
+    path: src/services/clipboard.service.ts
+    content: |-
+      import { useTransactionStore } from '../stores/transaction.store';
+      import { useNotificationStore } from '../stores/notification.store';
+      import { useConfigStore } from '../stores/config.store';
+      import { useReviewStore } from '../stores/review.store';
+      import { LoggerService } from './logger.service';
+      import clipboardy from 'clipboardy';
+      import { getSystemPrompt } from './prompt.service';
+      import { parseLLMResponse } from 'relaycode-core';
+      import { TransactionService } from './transaction.service';
+      import { getErrorMessage } from '../utils/errors';
+
+      let watcherInterval: NodeJS.Timeout | null = null;
+      let lastContent = '';
+
+      const copySystemPrompt = async (projectId?: string | null) => {
+          try {
+              const { config } = useConfigStore.getState();
+              if (!config) throw new Error('Configuration not loaded. Cannot generate system prompt.');
+
+              const id = projectId || config.projectId;
+              if (!id) throw new Error('Project ID not available to generate system prompt.');
+              const prompt = getSystemPrompt(id, config);
+              await clipboardy.write(prompt);
+              LoggerService.info('System prompt copied to clipboard.');
+              useNotificationStore.getState().actions.show({
+                  type: 'success',
+                  title: 'Clipboard Updated',
+                  message: 'System prompt has been copied to your clipboard.',
+                  duration: 2,
+              });
+          } catch (error) {
+              const errorMessage = getErrorMessage(error);
+              LoggerService.error(`Failed to copy system prompt: ${errorMessage}`);
+              useNotificationStore.getState().actions.show({
+                  type: 'error',
+                  title: 'Clipboard Error',
+                  message: `Failed to copy system prompt: ${errorMessage}`,
+                  duration: 5,
+              });
+          }
+      };
+
+      /**
+       * Processes clipboard content to find and apply a relaycode patch.
+       * This is designed to be called by the watcher.
+       */
+      const processClipboardContent = async (clipboardContent: string) => {
+          LoggerService.debug('Processing clipboard content...');
+
+          try {
+              const parsedResponse = parseLLMResponse(clipboardContent);
+
+              if (!parsedResponse) {
+                  LoggerService.debug('Clipboard content is not a valid relaycode patch. Ignoring.');
+                  return;
+              }
+
+              const { config } = useConfigStore.getState();
+              if (config && parsedResponse.control.projectId !== config.projectId) {
+                  LoggerService.debug(`Ignoring patch for different project (expected '${config.projectId}', got '${parsedResponse.control.projectId}').`);
+                  return;
+              }
+
+              const { transactions } = useTransactionStore.getState();
+              const existing = transactions.find(tx => tx.id === parsedResponse.control.uuid);
+              if (existing) {
+                  LoggerService.debug(`Ignoring duplicate transaction: ${parsedResponse.control.uuid}`);
+                  return;
+              }
+
+              if (parsedResponse.operations.length === 0) {
+                  LoggerService.warn('Parsed response has no operations to process. Ignoring.');
+                  useNotificationStore.getState().actions.show({
+                      type: 'warning',
+                      title: 'Empty Patch',
+                      message: 'The patch has no file operations to apply.',
+                      duration: 3,
+                  });
+                  return;
+              }
+
+              LoggerService.info(`New patch detected: ${parsedResponse.control.uuid}`);
+              useNotificationStore.getState().actions.show({
+                  type: 'info',
+                  title: 'New Patch Detected',
+                  message: 'A new patch from clipboard is being processed.',
+                  duration: 2,
+              });
+
+              const newTransaction = await TransactionService.createTransactionFromParsedResponse(parsedResponse);
+
+              useTransactionStore.getState().actions.addTransaction(newTransaction);
+              useReviewStore.getState().actions.startProcessing(newTransaction.id);
+
+          } catch (error) {
+              const errorMessage = getErrorMessage(error);
+              LoggerService.error(`Failed to process clipboard content: ${errorMessage}`);
+              useNotificationStore.getState().actions.show({
+                  type: 'error',
+                  title: 'Patch Error',
+                  message: `Failed to process patch from clipboard: ${errorMessage}`,
+                  duration: 5,
+              });
+          }
+      };
+
+      const stopWatcher = () => {
+          if (watcherInterval) {
+              clearInterval(watcherInterval);
+              watcherInterval = null;
+              LoggerService.info('Clipboard watcher stopped.');
+          }
+      };
+
+      const startWatcher = () => {
+          if (watcherInterval) {
+              return; // Already running
+          }
+          const { config } = useConfigStore.getState();
+          const pollInterval = config?.watcher.clipboardPollInterval ?? 2000;
+
+          const checkClipboard = async () => {
+              try {
+                  const content = await clipboardy.read();
+                  if (content && content.trim() !== '' && content !== lastContent) {
+                      lastContent = content;
+                      await processClipboardContent(content);
+                  }
+              } catch (error) {
+                  // This can be noisy if another app has clipboard locked.
+                  // We'll log it as a debug message to avoid spamming the user.
+                  LoggerService.debug(`Could not read from clipboard: ${getErrorMessage(error)}`);
+              }
+          };
+
+          // check immediately, then start interval
+          checkClipboard().catch(() => { /* ignore */ });
+          watcherInterval = setInterval(checkClipboard, pollInterval);
+          LoggerService.info(`Clipboard watcher started (polling every ${pollInterval}ms).`);
+      };
+
+
+      export const ClipboardService = {
+          processClipboardContent,
+          copySystemPrompt,
+          startWatcher,
+          stopWatcher,
+      };
+    patchStrategy: replace
+  - type: write
+    path: src/stores/dashboard.store.ts
+    content: |+
+      --- src/stores/dashboard.store.ts
+      +++ src/stores/dashboard.store.ts
+      @@ -1,6 +1,7 @@
+       import { create } from 'zustand';
+       import { useTransactionStore } from './transaction.store';
+       import { DashboardService } from '../services/dashboard.service';
+      +import { ClipboardService } from '../services/clipboard.service';
+       import { DASHBOARD_STATUS } from '../constants/dashboard.constants';
+       import { useViewStore } from './view.store';
+       
+      @@ -27,6 +28,12 @@
+                       ? DASHBOARD_STATUS.PAUSED
+                       : DASHBOARD_STATUS.LISTENING;
+       
+      +            if (newStatus === DASHBOARD_STATUS.PAUSED) {
+      +                ClipboardService.stopWatcher();
+      +            } else {
+      +                ClipboardService.startWatcher();
+      +            }
+      +
+                   set({ status: newStatus });
+       
+                   const message = newStatus === DASHBOARD_STATUS.PAUSED
+
+    patchStrategy: standard-diff
+  - type: write
+    path: index.tsx
+    content: |+
+      --- index.tsx
+      +++ index.tsx
+      @@ -8,10 +8,12 @@
+       import { useCommitStore } from './src/stores/commit.store';
+       import { useNotificationStore } from './src/stores/notification.store';
+       import { useConfigStore } from './src/stores/config.store';
+      +import { ClipboardService } from './src/services/clipboard.service';
+       
+       const main = async () => {
+           // Initialize stores
+           await useConfigStore.getState().actions.initializeConfig();
+           await useTransactionStore.getState().actions.loadTransactions();
+      +    ClipboardService.startWatcher();
+           const args = process.argv.slice(2);
+       
+           if (args[0] === 'debug-screen' && args[1]) {
+
+    patchStrategy: standard-diff
+snapshot:
+  src/services/dashboard.service.ts: >-
+    import { sleep } from '../utils';
+
+    import { useTransactionStore, selectTransactionsByStatus } from
+    '../stores/transaction.store';
+
+    import { LoggerService } from './logger.service';
+
+
+    const approveAll = async () => {
+        LoggerService.info('Starting bulk approval process...');
+        const pendingTransactions = selectTransactionsByStatus('PENDING')(useTransactionStore.getState());
+        const pendingTxIds = pendingTransactions.map(tx => tx.id);
+        LoggerService.debug(`Found ${pendingTxIds.length} pending transactions to approve.`);
+        const { updateTransactionStatus } = useTransactionStore.getState().actions;
+        pendingTxIds.forEach(id => {
+            updateTransactionStatus(id, 'IN-PROGRESS');
+            LoggerService.debug(`Transaction ${id} status set to IN-PROGRESS.`);
+        });
+
+        await sleep(2000); // Simulate approval process
+
+        // Mark them as applied
+        pendingTxIds.forEach(id => updateTransactionStatus(id, 'APPLIED'));
+        LoggerService.info(`Bulk approval complete. ${pendingTxIds.length} transactions applied.`);
+    };
+
+
+    export const DashboardService = {
+        approveAll,
+    };
+  src/services/clipboard.service.ts: |-
+    import { useTransactionStore } from '../stores/transaction.store';
+    import { useNotificationStore } from '../stores/notification.store';
+    import { useAppStore } from '../stores/app.store';
+    import { useConfigStore } from '../stores/config.store';
+    import { useReviewStore } from '../stores/review.store';
+    import { LoggerService } from './logger.service';
+    import clipboardy from 'clipboardy';
+    import { getSystemPrompt } from './prompt.service';
+    import { parseLLMResponse } from 'relaycode-core';
+    import { TransactionService } from './transaction.service';
+    import { getErrorMessage } from '../utils/errors';
+
+    const copySystemPrompt = async (projectId?: string | null) => {
+        try {
+            const { config } = useConfigStore.getState();
+            if (!config) throw new Error('Configuration not loaded. Cannot generate system prompt.');
+
+            const id = projectId || config.projectId;
+            if (!id) throw new Error('Project ID not available to generate system prompt.');
+            const prompt = getSystemPrompt(id, config);
+            await clipboardy.write(prompt);
+            LoggerService.info('System prompt copied to clipboard.');
+            useNotificationStore.getState().actions.show({
+                type: 'success',
+                title: 'Clipboard Updated',
+                message: 'System prompt has been copied to your clipboard.',
+                duration: 2,
+            });
+        } catch (error) {
+            const errorMessage = getErrorMessage(error);
+            LoggerService.error(`Failed to process clipboard content: ${errorMessage}`);
+            useNotificationStore.getState().actions.show({
+                type: 'error',
+                title: 'Patch Error',
+                message: `Failed to process patch from clipboard: ${errorMessage}`,
+                duration: 5,
+            });
+        }
+    };
+
+    /**
+     * Processes the clipboard content to find and apply a relaycode patch.
+     */
+    const processClipboardContent = async () => {
+        LoggerService.info('Manual paste detected. Processing clipboard content...');
+
+        try {
+            const clipboardContent = await clipboardy.read();
+            const parsedResponse = parseLLMResponse(clipboardContent);
+
+            if (!parsedResponse) {
+                LoggerService.debug('No valid patch detected in clipboard content.');
+                useNotificationStore.getState().actions.show({
+                    type: 'info',
+                    title: 'Clipboard Ignored',
+                    message: 'Pasted content was not a valid patch.',
+                    duration: 3,
+                });
+                return;
+            }
+
+            if (parsedResponse.operations.length === 0) {
+                LoggerService.warn('Parsed response has no operations to process.');
+                useNotificationStore.getState().actions.show({
+                    type: 'warning',
+                    title: 'Empty Patch',
+                    message: 'The patch has no file operations to apply.',
+                    duration: 3,
+                });
+                return;
+            }
+
+            LoggerService.debug('Valid patch detected in clipboard. Checking for duplicates.');
+
+            // Check if transaction with this UUID already exists
+            const existingTransactions = useTransactionStore.getState().transactions;
+            const existingTransaction = existingTransactions.find(tx => tx.id === parsedResponse.control.uuid);
+
+            if (existingTransaction) {
+                LoggerService.info(`Duplicate transaction detected: ${parsedResponse.control.uuid}`);
+                useNotificationStore.getState().actions.show({
+                    type: 'warning',
+                    title: 'Duplicate Transaction',
+                    message: `This transaction already exists (${existingTransaction.id.substring(0, 8)}...). Opening existing transaction.`,
+                    duration: 4,
+                });
+
+                // Open the existing transaction instead of creating a new one
+                useReviewStore.getState().actions.load(existingTransaction.id);
+                useAppStore.getState().actions.showReviewScreen();
+                return;
+            }
+
+            const newTransaction = await TransactionService.createTransactionFromParsedResponse(parsedResponse);
+
+            // Add to store so it exists for the review process
+            useTransactionStore.getState().actions.addTransaction(newTransaction);
+
+            // Immediately start the review process, which shows the processing screen
+            LoggerService.debug(`Starting apply process for new transaction ${newTransaction.id}`);
+            useReviewStore.getState().actions.startProcessing(newTransaction.id);
+        } catch (error) {
+            const errorMessage = getErrorMessage(error);
+            LoggerService.error(`Failed to process clipboard content: ${errorMessage}`);
+            useNotificationStore.getState().actions.show({
+                type: 'error',
+                title: 'Patch Error',
+                message: `Failed to process patch from clipboard: ${errorMessage}`,
+                duration: 5,
+            });
+        }
+    };
+
+    export const ClipboardService = {
+        processClipboardContent,
+        copySystemPrompt,
+    };
+  index.tsx: |-
+    import { render } from 'ink';
+    import App from './src/App';
+    import { useAppStore } from './src/stores/app.store';
+    import { useViewStore } from './src/stores/view.store';
+    import { useDetailStore } from './src/stores/detail.store';
+    import { useHistoryStore } from './src/stores/history.store';
+    import { useReviewStore } from './src/stores/review.store';
+    import { useTransactionStore } from './src/stores/transaction.store';
+    import { useCommitStore } from './src/stores/commit.store';
+    import { useNotificationStore } from './src/stores/notification.store';
+    import { useConfigStore } from './src/stores/config.store';
+
+    const main = async () => {
+        // Initialize stores
+        await useConfigStore.getState().actions.initializeConfig();
+        await useTransactionStore.getState().actions.loadTransactions();
+        const args = process.argv.slice(2);
+
+        if (args[0] === 'debug-screen' && args[1]) {
+            const screenName = args[1].replace(/\.tsx$/, '');
+            const { actions: appActions } = useAppStore.getState();
+
+            // Helper for debug screens that need a transaction
+            const getFirstTransactionId = (): string | undefined => {
+                const { transactions } = useTransactionStore.getState();
+                if (transactions.length === 0) {
+                    process.stderr.write('No transactions found. Cannot open this debug screen.\n');
+                    process.exit(1);
+                }
+                return transactions[0]?.id;
+            };
+
+            switch (screenName) {
+                case 'DashboardScreen':
+                    appActions.showDashboardScreen();
+                    break;
+                case 'GitCommitScreen':
+                    useCommitStore.getState().actions.prepareCommitScreen();
+                    appActions.showGitCommitScreen();
+                    break;
+                case 'ReviewProcessingScreen': {
+                    const txId = getFirstTransactionId();
+                    if (txId) useReviewStore.getState().actions.startProcessing(txId);
+                    break;
+                }
+                case 'ReviewScreen': {
+                    process.stderr.write('Debug screen "ReviewScreen" is deprecated. Use "ReviewProcessingScreen" to see the full flow.\n');
+                    const txId = getFirstTransactionId();
+                    if (txId) {
+                        // This will show a review screen with a transaction loaded but not yet processed.
+                        useReviewStore.getState().actions.load(txId);
+                        appActions.showReviewScreen();
+                    }
+                    break;
+                }
+                case 'TransactionDetailScreen': {
+                    const txId = getFirstTransactionId();
+                    if (txId) {
+                        useDetailStore.getState().actions.load(txId);
+                        appActions.showTransactionDetailScreen();
+                    }
+                    break;
+                }
+                case 'TransactionHistoryScreen':
+                    useHistoryStore.getState().actions.load();
+                    appActions.showTransactionHistoryScreen();
+                    break;
+                case 'InitializationScreen':
+                     appActions.showInitScreen();
+                     break;
+                case 'SplashScreen':
+                     appActions.showSplashScreen();
+                     break;
+                case 'DebugMenu':
+                    appActions.showDashboardScreen();
+                    useViewStore.getState().actions.setActiveOverlay('debug');
+                    break;
+                case 'DebugLogScreen':
+                    appActions.showDashboardScreen();
+                    useViewStore.getState().actions.setActiveOverlay('log');
+                    break;
+                case 'NotificationScreen':
+                    appActions.showDashboardScreen();
+                    useNotificationStore.getState().actions.show({
+                        type: 'success', title: 'DEBUG', message: 'This is a test notification.',
+                    });
+                    break;
+                case 'SettingsScreen':
+                    appActions.showSettingsScreen();
+                    break;
+                case 'AiProcessingScreen': {
+                    process.stderr.write('Debug screen "AiProcessingScreen" requires a failed review state, which cannot be easily mocked anymore. Start with "ReviewProcessingScreen" and trigger a failure manually.\n');
+                    process.exit(0);
+                    break;
+                }
+                default:
+                    process.stderr.write(`Unknown debug screen: ${args[1]}\n`);
+                    process.exit(1);
+            }
+        }
+
+        // Check if we're running in an interactive terminal
+        if (process.stdin.isTTY && process.stdout.isTTY) {
+            // eslint-disable-next-line no-console
+            console.clear();
+            render(<App />);
+        } else {
+            process.stderr.write('Interactive terminal required. Please run in a terminal that supports raw input mode.\n');
+            process.exit(1);
+        }
+    };
+
+    main().catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error('Unhandled error during application startup:', err);
+        process.exit(1);
+    });
+  src/stores/dashboard.store.ts: >-
+    import { create } from 'zustand';
+
+    import { useTransactionStore } from './transaction.store';
+
+    import { DashboardService } from '../services/dashboard.service';
+
+    import { DASHBOARD_STATUS } from '../constants/dashboard.constants';
+
+    import { useViewStore } from './view.store';
+
+
+    export type DashboardStatus = (typeof DASHBOARD_STATUS)[keyof typeof
+    DASHBOARD_STATUS];
+     
+    interface DashboardState {
+        status: DashboardStatus;
+        previousStatus: DashboardStatus;
+        selectedTransactionIndex: number;
+        expandedTransactionId: string | null;
+        actions: {
+            togglePause: () => void;
+            startApproveAll: () => void;
+            confirmAction: () => Promise<void>;
+            cancelAction: () => void;
+            setStatus: (status: DashboardStatus) => void;
+            toggleExpand: () => void;
+            setExpandedTransactionId: (id: string | null) => void;
+            setSelectedIndex: (index: number) => void;
+        };
+    }
+
+
+    export const useDashboardStore = create<DashboardState>((set, get) => ({
+        status: DASHBOARD_STATUS.LISTENING,
+        previousStatus: DASHBOARD_STATUS.LISTENING,
+        selectedTransactionIndex: 0,
+        expandedTransactionId: null,
+        actions: {
+            togglePause: () => {
+                const newStatus = get().status === DASHBOARD_STATUS.LISTENING
+                    ? DASHBOARD_STATUS.PAUSED
+                    : DASHBOARD_STATUS.LISTENING;
+
+                set({ status: newStatus });
+
+                const message = newStatus === DASHBOARD_STATUS.PAUSED
+                    ? 'CLIPBOARD PAUSED'
+                    : 'CLIPBOARD LISTENING';
+                useViewStore.getState().actions.setHeaderStatus(message);
+            },
+            startApproveAll: () => set(state => ({
+                status: DASHBOARD_STATUS.CONFIRM_APPROVE,
+                previousStatus: state.status,
+            })),
+            cancelAction: () => set(state => ({ status: state.previousStatus })),
+            setStatus: (status) => set({ status }),
+            confirmAction: async () => { // The `if` is redundant as this is only called from that state.
+                const previousStatus = get().previousStatus;
+                set({ status: DASHBOARD_STATUS.APPROVING });
+                await DashboardService.approveAll();
+                set({ status: previousStatus });
+            },
+            toggleExpand: () => {
+                const { selectedTransactionIndex, expandedTransactionId } = get();
+                const { transactions } = useTransactionStore.getState();
+                const selectedTx = transactions[selectedTransactionIndex];
+                if (!selectedTx) return;
+
+                if (expandedTransactionId === selectedTx.id) {
+                    set({ expandedTransactionId: null });
+                } else {
+                    set({ expandedTransactionId: selectedTx.id });
+                }
+            },
+            setExpandedTransactionId: (id) => set({ expandedTransactionId: id }),
+            setSelectedIndex: (index) => set({ selectedTransactionIndex: index }),
+        },
+    }));
+approved: true
+linesAdded: null
+linesRemoved: null
+linesDifference: null
+gitCommittedAt: null
+status: committed
+id: 36

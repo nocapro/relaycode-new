@@ -329,7 +329,6 @@ export const useReviewScreen = () => {
         if (input.toLowerCase() === 'a') {
             if (approvedFilesCount > 0) {
                 approve();
-                showDashboardScreen();
             }
         }
 

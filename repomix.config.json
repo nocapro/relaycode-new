@@ -28,7 +28,15 @@
     "eslint.config.js",
     "tsconfig.json",
     "index.tsx",
-    // "src",
+    // "src"
+    "index.tsx",
+    "src/components/ReviewScreen.tsx",
+    "src/hooks/useReviewScreen.tsx",
+    "src/services/patch.service.ts",
+    "src/services/persistence.service.ts",
+    "src/stores/app.store.ts",
+    "src/stores/review.store.ts",
+    "src/stores/transaction.store.ts"
     // "relaycode.old/src"
     // "relaycode.old/packages/relaycode-core/src",
     // "docs/relaycode-tui/splash-screen.readme.md",
@@ -55,23 +63,6 @@
     // "src/constants/review.constants.ts",
     // "src/hooks/useContentViewport.ts",
     // "src/hooks/useListNavigator.ts"
-    "src/stores/transaction.store.ts",
-    "src/stores/review.store.ts",
-    "src/services/clipboard.service.ts",
-    "src/services/persistence.service.ts",
-    "src/services/transaction.service.ts",
-    "src/services/patch.service.ts",
-    "src/components/DashboardScreen.tsx",
-    "src/hooks/useDashboardScreen.tsx",
-    "src/components/ReviewScreen.tsx",
-    "src/hooks/useReviewScreen.tsx",
-    "src/hooks/useSplashScreen.tsx",
-    "src/components/ReviewProcessingScreen.tsx",
-    "src/hooks/useReviewProcessingScreen.tsx",
-    "src/types/domain.types.ts",
-    "relaycode.old/src/core/state.ts",
-    "relaycode.old/src/core/db.ts",
-    "tsconfig.json"
   ],
   "ignore": {
     "useGitignore": true,

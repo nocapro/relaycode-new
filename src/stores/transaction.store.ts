@@ -27,18 +27,6 @@ export const useTransactionStore = create<TransactionState>((set) => ({
             const transactions = await TransactionService.getAllTransactions();
             set({ transactions });
 
-            // Process any pending transactions that haven't been applied yet
-            const pendingTransactions = transactions.filter(tx => tx.status === 'PENDING');
-            for (const tx of pendingTransactions) {
-                const hasBeenProcessed = await PersistenceService.hasBeenProcessed(tx.id);
-                if (!hasBeenProcessed) {
-                    console.log(`Auto-processing unprocessed pending transaction: ${tx.id}`);
-                    // Load and start processing in the background
-                    useReviewStore.getState().actions.load(tx.id);
-                    useReviewStore.getState().actions.startProcessing(tx.id);
-                }
-            }
-
             // Enrich recent transactions in background for better dashboard display
             TransactionService.enrichRecentTransactions(transactions).then(enriched => {
                 set(state => ({

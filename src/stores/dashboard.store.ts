@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { useTransactionStore } from './transaction.store';
 import { DashboardService } from '../services/dashboard.service';
+import { ClipboardService } from '../services/clipboard.service';
 import { DASHBOARD_STATUS } from '../constants/dashboard.constants';
 import { useViewStore } from './view.store';
 
@@ -33,6 +34,12 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
             const newStatus = get().status === DASHBOARD_STATUS.LISTENING
                 ? DASHBOARD_STATUS.PAUSED
                 : DASHBOARD_STATUS.LISTENING;
+
+            if (newStatus === DASHBOARD_STATUS.PAUSED) {
+                ClipboardService.stopWatcher();
+            } else {
+                ClipboardService.startWatcher();
+            }
 
             set({ status: newStatus });
 

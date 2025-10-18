@@ -9,11 +9,13 @@ import { useTransactionStore } from './src/stores/transaction.store';
 import { useCommitStore } from './src/stores/commit.store';
 import { useNotificationStore } from './src/stores/notification.store';
 import { useConfigStore } from './src/stores/config.store';
+import { ClipboardService } from './src/services/clipboard.service';
 
 const main = async () => {
     // Initialize stores
     await useConfigStore.getState().actions.initializeConfig();
     await useTransactionStore.getState().actions.loadTransactions();
+    ClipboardService.startWatcher();
     const args = process.argv.slice(2);
 
     if (args[0] === 'debug-screen' && args[1]) {

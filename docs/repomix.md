@@ -1,30 +1,17 @@
 # Directory Structure
 ```
-relaycode.old/
-  src/
-    core/
-      db.ts
-      state.ts
 src/
   components/
-    DashboardScreen.tsx
-    ReviewProcessingScreen.tsx
     ReviewScreen.tsx
   hooks/
-    useDashboardScreen.tsx
-    useReviewProcessingScreen.tsx
     useReviewScreen.tsx
-    useSplashScreen.tsx
   services/
-    clipboard.service.ts
     patch.service.ts
     persistence.service.ts
-    transaction.service.ts
   stores/
+    app.store.ts
     review.store.ts
     transaction.store.ts
-  types/
-    domain.types.ts
 eslint.config.js
 index.tsx
 package.json
@@ -33,1084 +20,54 @@ tsconfig.json
 
 # Files
 
-## File: relaycode.old/src/core/db.ts
+## File: src/stores/app.store.ts
 ```typescript
-import { konro } from 'konro';
-import type { FileOperation, FileSnapshot, StateFile } from 'relaycode-core';
-import { normalizeGitCommitMsg } from 'relaycode-core';
-import path from 'path';
-import { getStateDirectory } from './config';
-import type { OnDemandDbContext } from 'konro';
+import { create } from 'zustand';
+import type { AppScreen } from '../types/view.types';
+import { SCREENS_WITH_DASHBOARD_BACK_ACTION } from '../constants/app.constants';
 
-export const relaySchema = konro.createSchema({
-  tables: {
-    transactions: {
-      id: konro.id(),
-      uuid: konro.string({ unique: true }),
-      projectId: konro.string(),
-      createdAt: konro.string(), // store as ISO string
-      linesAdded: konro.number({ optional: true }),
-      linesRemoved: konro.number({ optional: true }),
-      linesDifference: konro.number({ optional: true }),
-      gitCommitMsg: konro.string({ optional: true }),
-      gitCommittedAt: konro.string({ optional: true }), // ISO string timestamp when included in git commit
-      promptSummary: konro.string({ optional: true }),
-      reasoning: konro.object<string[]>(),
-      operations: konro.object<FileOperation[]>(),
-      snapshot: konro.object<FileSnapshot>(),
-      approved: konro.boolean(),
-      status: konro.string(), // 'pending', 'committed', 'undone'
+interface AppState {
+    currentScreen: AppScreen;
+    splashScreenDebugState: 'default' | 'update-failed';
+    actions: {
+        showAiProcessingScreen: () => void;
+        showInitScreen: () => void;
+        showReviewProcessingScreen: () => void;
+        showSettingsScreen: () => void;
+        showDashboardScreen: () => void;
+        showReviewScreen: () => void;
+        showGitCommitScreen: () => void;
+        showSplashScreen: () => void;
+        showTransactionHistoryScreen: () => void;
+        showTransactionDetailScreen: () => void;
+        navigateBack: () => void;
+        setSplashScreenDebugState: (state: 'default' | 'update-failed') => void;
+    };
+}
+
+export const useAppStore = create<AppState>((set, get) => ({
+    currentScreen: 'splash',
+    splashScreenDebugState: 'default',
+    actions: {
+        showAiProcessingScreen: () => set({ currentScreen: 'ai-processing' }),
+        showInitScreen: () => set({ currentScreen: 'init' }),
+        showReviewProcessingScreen: () => set({ currentScreen: 'review-processing' }),
+        showSettingsScreen: () => set({ currentScreen: 'settings' }),
+        showDashboardScreen: () => set({ currentScreen: 'dashboard' }),
+        showReviewScreen: () => set({ currentScreen: 'review' }),
+        showGitCommitScreen: () => set({ currentScreen: 'git-commit' }),
+        showSplashScreen: () => set({ currentScreen: 'splash' }),
+        showTransactionHistoryScreen: () => set({ currentScreen: 'transaction-history' }),
+        showTransactionDetailScreen: () => set({ currentScreen: 'transaction-detail' }),
+        navigateBack: () => {
+            const { currentScreen } = get();
+            if ((SCREENS_WITH_DASHBOARD_BACK_ACTION as readonly string[]).includes(currentScreen)) {
+                get().actions.showDashboardScreen();
+            }
+        },
+        setSplashScreenDebugState: (state) => set({ splashScreenDebugState: state }),
     },
-  },
-  relations: () => ({}),
-});
-
-export type RelaySchema = typeof relaySchema;
-// This is the type inferred by konro for a base record.
-export type TransactionRecord = RelaySchema['base']['transactions'];
-
-// We need to convert between TransactionRecord and StateFile because StateFile is a Zod-validated type
-// and TransactionRecord is konro's inferred type. They should be structurally identical.
-// This function also handles type casting for complex object types.
-export function toStateFile(record: TransactionRecord): StateFile {
-  return record as unknown as StateFile;
-}
-
-export function fromStateFile(stateFile: StateFile): Omit<TransactionRecord, 'id' | 'status'> {
-  if (!stateFile.uuid) {
-    throw new Error('StateFile must have a valid UUID');
-  }
-  
-  return {
-    ...stateFile,
-    uuid: stateFile.uuid, // Ensure UUID is explicitly included
-    linesAdded: stateFile.linesAdded ?? null,
-    linesRemoved: stateFile.linesRemoved ?? null,
-    linesDifference: stateFile.linesDifference ?? null,
-    gitCommitMsg: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? null,
-    gitCommittedAt: (stateFile as any).gitCommittedAt ?? null,
-    promptSummary: stateFile.promptSummary ?? null,
-  };
-}
-
-const dbInstances = new Map<string, OnDemandDbContext<RelaySchema>>();
-
-export function getDb(cwd: string): OnDemandDbContext<RelaySchema> {
-  const resolvedCwd = path.resolve(cwd);
-  const existingInstance = dbInstances.get(resolvedCwd);
-  if (existingInstance) {
-    return existingInstance;
-  }
-
-  const dbDir = getStateDirectory(resolvedCwd);
-
-  const adapter = konro.createFileAdapter({
-    format: 'yaml',
-    perRecord: { dir: dbDir },
-    mode: 'on-demand',
-  });
-
-  const db = konro.createDatabase({ schema: relaySchema, adapter });
-  const newInstance = db as OnDemandDbContext<RelaySchema>;
-  dbInstances.set(resolvedCwd, newInstance);
-  return newInstance;
-}
-```
-
-## File: relaycode.old/src/core/state.ts
-```typescript
-import { type StateFile } from 'relaycode-core';
-import { logger } from '../utils/logger';
-import { getDb, toStateFile, fromStateFile } from './db';
-import { promises as fs } from 'fs';
-import path from 'path';
-import { getStateDirectory } from './config';
-
-export const isRevertTransaction = (state: StateFile): boolean => {
-    return state.reasoning.some(r => r.startsWith('Reverting transaction'));
-}
-
-export const getRevertedTransactionUuid = (state: StateFile): string | null => {
-    for (const r of state.reasoning) {
-        const match = r.match(/^Reverting transaction ([\w-]+)\./);
-        if (match && match[1]) {
-            return match[1];
-        }
-    }
-    return null;
-}
-
-const isUUID = (str: string): boolean => {
-  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(str);
-};
-
-const sortByDateDesc = (a: { createdAt: string | Date }, b: { createdAt: string | Date }) => {
-    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-};
-
-export const hasBeenProcessed = async (cwd: string, uuid: string): Promise<boolean> => {
-  const db = getDb(cwd);
-  const record = await db.query().from('transactions').where({ uuid }).first();
-  // 'committed' and 'undone' transactions are considered final.
-  // 'pending' can be re-processed to handle orphaned transactions from crashes.
-  return !!record && (record.status === 'committed' || record.status === 'undone');
-};
-
-export const writePendingState = async (cwd: string, state: StateFile): Promise<void> => {
-  // Validate UUID to prevent undefined.yaml errors
-  if (!state.uuid || typeof state.uuid !== 'string' || !state.uuid.match(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/)) {
-    logger.error(`Fatal: Invalid UUID provided for writePendingState: ${state.uuid}`);
-    throw new Error(`Invalid UUID: ${state.uuid}`);
-  }
-  
-  const db = getDb(cwd);
-  // First, remove any orphaned pending transaction with the same UUID to prevent unique constraint errors.
-  // This allows reprocessing of transactions that were interrupted or crashed.
-  await db.delete('transactions').where((r) => r.uuid === state.uuid && r.status === 'pending');
-
-  // Now, insert the new pending transaction.
-  const data = { ...fromStateFile(state), status: 'pending' };
-  await db.insert('transactions', data as any);
-};
-
-export const updatePendingState = async (cwd:string, state: StateFile): Promise<void> => {
-    const db = getDb(cwd);
-    const data = fromStateFile(state);
-    const updated = await db.update('transactions').set(data as any).where({ uuid: state.uuid, status: 'pending' });
-    if (updated.length === 0) {
-        logger.warn(`Could not find pending transaction with uuid ${state.uuid} to update.`);
-    }
-}
-
-export const commitState = async (cwd: string, uuid: string): Promise<string | null> => {
-  const db = getDb(cwd);
-  // Also update status from 'pending' to 'committed'
-  const updated = await db.update('transactions').set({ status: 'committed' }).where({ uuid, status: 'pending' });
-  
-  if (updated.length > 0) {
-    const record = updated[0] as { id: number };
-    const stateDir = getStateDirectory(cwd);
-    // Path construction based on konro's per-record strategy. The double 'transactions' is intentional.
-    // <stateDir>/<dbName>/<tableName>/<recordId>.json
-    const filePath = path.join(stateDir, 'transactions', 'transactions', `${record.id}.json`);
-    return filePath;
-  }
-  return null;
-};
-
-export const markTransactionsAsGitCommitted = async (cwd: string, uuids: string[]): Promise<void> => {
-  const db = getDb(cwd);
-  const gitCommittedAt = new Date().toISOString();
-  
-  for (const uuid of uuids) {
-    const updated = await db.update('transactions').set({ gitCommittedAt }).where({ uuid, status: 'committed' });
-    if (updated.length === 0) {
-      logger.warn(`Could not find committed transaction with uuid ${uuid} to mark as git-committed.`);
-    }
-  }
-};
-
-export const deletePendingState = async (cwd: string, uuid: string): Promise<void> => {
-  // Validate UUID to prevent undefined.yaml errors
-  if (!uuid || typeof uuid !== 'string' || !uuid.match(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/)) {
-    logger.error(`Fatal: Invalid UUID provided for deletePendingState: ${uuid}`);
-    return;
-  }
-  
-  const db = getDb(cwd);
-  // In case of rollback, we mark it as 'undone' instead of deleting.
-  const updated = await db.update('transactions').set({ status: 'undone' }).where({ uuid, status: 'pending' });
-  if (updated.length === 0) {
-    logger.debug(`Could not find pending transaction with uuid ${uuid} to mark as undone. It might have been committed or already undone.`);
-  }
-};
-
-export const readStateFile = async (cwd: string, uuid: string): Promise<StateFile | null> => {
-  const db = getDb(cwd);
-  const record = await db.query().from('transactions').where({ uuid, status: 'committed' }).first();
-  return record ? toStateFile(record) : null;
-};
-
-interface ReadStateFilesOptions {
-    skipReverts?: boolean;
-}
-
-export const readAllStateFiles = async (cwd: string = process.cwd(), options: ReadStateFilesOptions = {}): Promise<StateFile[] | null> => {
-    const stateDir = getStateDirectory(cwd);
-    try {
-        await fs.access(stateDir);
-    } catch {
-        return null; // State directory does not exist, so not initialized
-    }
-
-    const db = getDb(cwd);
-    const records = await db.query().from('transactions').where({ status: 'committed' }).all();
-    
-    if (!records) return [];
-    
-    let validResults = records.map(toStateFile);
-
-    if (options.skipReverts) {
-        const revertedUuids = new Set<string>();
-        validResults.forEach(sf => {
-            if (isRevertTransaction(sf)) {
-                const revertedUuid = getRevertedTransactionUuid(sf);
-                if (revertedUuid) {
-                    revertedUuids.add(revertedUuid);
-                }
-            }
-        });
-
-        validResults = validResults.filter(sf => 
-            !isRevertTransaction(sf) && !revertedUuids.has(sf.uuid)
-        );
-    }
-
-    // Sort transactions by date, most recent first
-    validResults.sort(sortByDateDesc);
-
-    return validResults;
-}
-
-export const findLatestStateFile = async (cwd: string = process.cwd(), options: ReadStateFilesOptions = {}): Promise<StateFile | null> => {
-    const allFiles = await readAllStateFiles(cwd, options);
-    return allFiles?.[0] ?? null;
-};
-
-export const findStateFileByIdentifier = async (cwd: string, identifier: string, options: ReadStateFilesOptions = {}): Promise<StateFile | null> => {
-    if (isUUID(identifier)) {
-        // When fetching by UUID, we always return it if committed, regardless of whether it's a revert or not.
-        const db = getDb(cwd);
-        const record = await db.query().from('transactions').where({ uuid: identifier, status: 'committed' }).first();
-        return record ? toStateFile(record) : null;
-    }
-    
-    if (/^-?\d+$/.test(identifier)) {
-        const index = Math.abs(parseInt(identifier, 10));
-        if (isNaN(index) || index <= 0) {
-            return null;
-        }
-
-        const transactions = await readAllStateFiles(cwd, options);
-        if (transactions && transactions.length >= index) {
-            return transactions[index - 1] ?? null;
-        }
-        return null;
-    }
-
-    return null;
-};
-```
-
-## File: src/components/ReviewProcessingScreen.tsx
-```typescript
-import { Box, Text } from 'ink';
-import Spinner from 'ink-spinner';
-import { type ApplyStep } from '../stores/review.store';
-import ActionFooter from './ActionFooter';
-import { useReviewProcessingScreen } from '../hooks/useReviewProcessingScreen'; // This will be created
-import { getReviewProcessingFooterActions } from '../constants/review.constants';
-import Separator from './Separator';
-import ScreenLayout from './layout/ScreenLayout';
-
-const ApplyStepRow = ({ step, isSubstep = false, now }: {
-    step: ApplyStep;
-    isSubstep?: boolean;
-    now: number;
-}) => {
-    if (isSubstep) {
-        let color: string | undefined;
-        let symbol: React.ReactNode;
-
-        switch (step.status) {
-            case 'pending':
-                symbol = '○';
-                color = 'gray';
-                break;
-            case 'active':
-                symbol = <Text color="cyan"><Spinner type="dots" /></Text>;
-                break;
-            case 'done':
-                symbol = '✓';
-                color = 'green';
-                break;
-            case 'failed':
-                symbol = '✗';
-                color = 'red';
-                break;
-            default:
-                symbol = ' ';
-        }
-
-        return (
-            <Text color={color}>
-                {'     └─ '}{symbol}{' '}{step.title}
-            </Text>
-        );
-    }
-
-    let symbol;
-    let color;
-    switch (step.status) {
-        case 'pending': symbol = '( )'; break;
-        case 'active': symbol = '(●)'; color = 'cyan'; break;
-        case 'done': symbol = '[✓]'; color = 'green'; break;
-        case 'failed': symbol = '[!]'; color = 'red'; break;
-        case 'skipped': symbol = '(-)'; color = 'gray'; break;
-    }
-
-    let durationText = '';
-    if (!isSubstep) {
-        if (step.status === 'active' && step.startTime) {
-            durationText = ` (${((now - step.startTime) / 1000).toFixed(1)}s)`;
-        } else if (step.duration) {
-            durationText = ` (${step.duration.toFixed(1)}s)`;
-        }
-    }
-
-    return (
-        <Box flexDirection="column">
-            <Text>
-                <Text color={color}>{symbol}</Text> {step.title}{durationText}
-            </Text>
-            {step.details && (
-                <Text color="gray">
-                    {'     └─ '}{step.details}
-                </Text>
-            )}
-            {step.substeps?.map((sub: ApplyStep, i: number) => (
-                <ApplyStepRow key={i} step={sub} isSubstep={true} now={now} />
-            ))}
-        </Box>
-    );
-};
-
-const ReviewProcessingScreen = () => {
-    const {
-        transaction,
-        applySteps,
-        isProcessing,
-        isCancelling,
-        patchStatus,
-        elapsedTime,
-        now,
-        isSkippable,
-    } = useReviewProcessingScreen();
-
-    const failureCase = patchStatus === 'PARTIAL_FAILURE';
-
-    const renderFooter = () => {
-        if (isCancelling) {
-            return <Text>Elapsed: {elapsedTime.toFixed(1)}s · Cancelling... Please wait.</Text>;
-        }
-        if (isProcessing) {
-            return (
-                <Box flexDirection="column" gap={1}>
-                    <Text>Elapsed: {elapsedTime.toFixed(1)}s · Processing... Please wait.</Text>
-                    <Separator />
-                    <ActionFooter actions={getReviewProcessingFooterActions(isSkippable)} />
-                </Box>
-            );
-        }
-        if (failureCase) {
-            return <Text>Elapsed: {elapsedTime.toFixed(1)}s · Transitioning to repair workflow...</Text>;
-        }
-        return <Text>Elapsed: {elapsedTime.toFixed(1)}s · Patch applied successfully. Transitioning...</Text>;
-    };
-
-    if (!transaction) {
-        return <Text>Loading...</Text>;
-    }
-
-    return (
-        <ScreenLayout
-            title="APPLYING PATCH"
-            footer={renderFooter()}
-        >
-            <Box flexDirection="column">
-                <Text>Applying patch {transaction.hash}... ({transaction.message})</Text>
-                <Box flexDirection="column" marginTop={1} gap={1}>
-                    {applySteps.map((step: ApplyStep) => <ApplyStepRow key={step.id} step={step} now={now} />)}
-                </Box>
-            </Box>
-        </ScreenLayout>
-    );
-};
-
-export default ReviewProcessingScreen;
-```
-
-## File: src/hooks/useReviewProcessingScreen.tsx
-```typescript
-import { useState, useEffect, useMemo } from 'react';
-import { useInput } from 'ink';
-import { useReviewStore } from '../stores/review.store';
-import { useTransactionStore, selectSelectedTransaction } from '../stores/transaction.store';
-
-export const useReviewProcessingScreen = () => {
-    const {
-        applySteps,
-        processingStartTime,
-        isCancelling,
-        patchStatus,
-        actions: { cancelProcessing, skipCurrentStep },
-    } = useReviewStore();
-
-    const transaction = useTransactionStore(selectSelectedTransaction);
-    const isProcessing = processingStartTime !== null;
-
-    const [now, setNow] = useState(Date.now());
-
-    useEffect(() => {
-        if (!isProcessing) return;
-        const timer = setInterval(() => setNow(Date.now()), 100);
-        return () => clearInterval(timer);
-    }, [isProcessing]);
-
-    const elapsedTime = isProcessing ? (now - processingStartTime) / 1000 : 0;
-
-    const isSkippable = useMemo(() => {
-        const activeStep = applySteps.find(step => step.status === 'active');
-        return activeStep?.id === 'post-command';
-    }, [applySteps]);
-
-    // --- Input Handling ---
-
-    // Handle Ctrl+C by listening to stdin. This is more reliable than useInput for Ctrl+C,
-    // as it prevents the default terminal behavior of exiting the process.
-    useEffect(() => {
-        const onData = (data: Buffer) => {
-            // Check for Ctrl+C
-            if (data.toString() === '\u0003') {
-                cancelProcessing();
-            }
-        };
-
-        if (isProcessing && !isCancelling) {
-            process.stdin.on('data', onData);
-            return () => {
-                process.stdin.removeListener('data', onData);
-            };
-        }
-    }, [isProcessing, isCancelling, cancelProcessing]);
-
-    useInput(
-        (input) => {
-            if (input.toLowerCase() === 's' && isSkippable) {
-                skipCurrentStep();
-            }
-        },
-        { isActive: isProcessing && !isCancelling },
-    );
-
-    return {
-        transaction,
-        applySteps,
-        isProcessing,
-        isCancelling,
-        patchStatus,
-        elapsedTime,
-        now,
-        isSkippable,
-    };
-};
-```
-
-## File: src/components/DashboardScreen.tsx
-```typescript
-import React, { useState, useEffect, useRef } from 'react';
-import { Box, Text } from 'ink';
-import Spinner from 'ink-spinner';
-import type { Transaction, TransactionStatus } from '../types/domain.types';
-import { useDashboardScreen } from '../hooks/useDashboardScreen';
-import { UI_CONFIG } from '../config/ui.config'; //
-import ActionFooter from './ActionFooter';
-import ScreenLayout from './layout/ScreenLayout';
-import { DASHBOARD_FOOTER_ACTIONS, DASHBOARD_STATUS } from '../constants/dashboard.constants';
-import { TRANSACTION_STATUS_UI, FILE_CHANGE_ICONS } from '../constants/ui.constants';
-
-// --- Sub-components & Helpers ---
-
-const getStatusIcon = (status: TransactionStatus) => {
-    if (status === 'IN-PROGRESS' || status === 'COMMITTING') return <Spinner type="dots" />;
-    const ui = TRANSACTION_STATUS_UI[status as keyof typeof TRANSACTION_STATUS_UI];
-    if (!ui) return <Text> </Text>;
-    return <Text color={ui.color}>{ui.text.split(' ')[0]}</Text>;
-};
-
-const formatTimeAgo = (timestamp: number) => {
-    const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
-    if (seconds < 60) return `${seconds}s`;
-    const minutes = Math.floor(seconds / 60);
-    return `${minutes}m`;
-};
-
-const truncateMessage = (message: string, maxLength: number = 50) => {
-    if (message.length <= maxLength) return message;
-    return `${message.substring(0, maxLength - 3)}...`;
-};
-
-const ExpandedEventInfo = ({ transaction }: { transaction: Transaction }) => {
-    const stats = transaction.stats;
-    const files = transaction.files || [];
-
-    return (
-        <Box flexDirection="column" paddingLeft={4} marginBottom={1} borderStyle="round" borderLeft={true} borderTop={false} borderRight={false} borderBottom={false} borderColor="gray">
-            {stats && (
-                <Text color="gray">
-                    Stats: {stats.files} files, +{stats.linesAdded}/-{stats.linesRemoved}
-                </Text>
-            )}
-             <Box flexDirection="column" paddingLeft={1}>
-                {files.map(file => (
-                    <Text key={file.id}>
-                        <Text color="gray">{FILE_CHANGE_ICONS[file.type]}</Text> {file.path}
-                    </Text>
-                ))}
-             </Box>
-        </Box>
-    );
-};
-const EventStreamItem = React.memo(({ transaction, isSelected, isExpanded, isNew }: { transaction: Transaction, isSelected: boolean, isExpanded: boolean, isNew: boolean }) => {
-    const [isAnimatingIn, setIsAnimatingIn] = useState(isNew);
-    const [isStatusFlashing, setIsStatusFlashing] = useState(false);
-    const prevStatus = useRef(transaction.status);
-
-    useEffect(() => {
-        if (isNew) {
-            const timer = setTimeout(() => setIsAnimatingIn(false), 1000);
-            return () => clearTimeout(timer);
-        }
-    }, [isNew]);
-
-    useEffect(() => {
-        if (prevStatus.current !== transaction.status) {
-            setIsStatusFlashing(true);
-            const timer = setTimeout(() => setIsStatusFlashing(false), 500);
-            prevStatus.current = transaction.status;
-            return () => clearTimeout(timer);
-        }
-    }, [transaction.status]);
-
-    const icon = getStatusIcon(transaction.status);
-    const time = formatTimeAgo(transaction.timestamp).padEnd(5, ' ');
-    const statusText = transaction.status.padEnd(11, ' ');
-    const expandIcon = isExpanded ? '▾' : '▸';
-    
-    const messageNode =
-        transaction.status === 'IN-PROGRESS' || transaction.status === 'COMMITTING'
-            ? <Text color={isAnimatingIn ? 'yellow' : 'cyan'}>{truncateMessage(transaction.message)}</Text>
-            : truncateMessage(transaction.message);
-    
-    const content = (
-        <Text>
-            {time} {expandIcon} <Text color={isStatusFlashing ? 'yellow' : undefined} bold={isStatusFlashing}>{icon} {statusText}</Text>{' '}
-            <Text color="gray">{transaction.hash}</Text>
-            {' '}· {messageNode}
-        </Text>
-    );
-
-    if (isSelected) {
-        return <Text bold color={isAnimatingIn ? 'yellow' : 'cyan'}>{'> '}{content}</Text>;
-    }
-
-    return <Text color={isAnimatingIn ? 'yellow' : undefined}>{'  '}{content}</Text>;
-});
-
-const ConfirmationContent = ({
-    transactionsToConfirm,
-}: {
-    transactionsToConfirm: Transaction[];
-}) => {
-    const actionText = 'APPROVE';
-    
-    return (
-        <Box flexDirection="column" marginY={1} paddingLeft={2}>
-            <Text bold color="yellow">{actionText} ALL PENDING TRANSACTIONS?</Text>
-            <Text>
-                The following {transactionsToConfirm.length} transaction(s) will be approved:
-            </Text>
-            <Box flexDirection="column" paddingLeft={1} marginTop={1}>
-                {transactionsToConfirm.map(tx => (
-                    <Text key={tx.id}>- {tx.hash}: {truncateMessage(tx.message)}</Text>
-                ))}
-            </Box>
-        </Box>
-    );
-};
-
-// --- Main Component ---
-
-const DashboardScreen = () => {
-    const {
-        status,
-        transactions,
-        selectedTransactionIndex,
-        pendingApprovals,
-        pendingCommits,
-        isModal,
-        isProcessing,
-        viewOffset,
-        viewportHeight,
-        transactionsToConfirm,
-        expandedTransactionId,
-        contextInfo,
-        newTransactionIds,
-    } = useDashboardScreen({
-        layoutConfig: UI_CONFIG.layout.dashboard,
-    });
-
-    const renderStatusBar = () => {
-        let statusText: string;
-        let statusIcon: React.ReactNode;
-        switch (status) {
-            case DASHBOARD_STATUS.LISTENING: statusText = 'LISTENING'; statusIcon = <Text color="green">●</Text>; break;
-            case DASHBOARD_STATUS.PAUSED: statusText = 'PAUSED'; statusIcon = <Text color="yellow">||</Text>; break;
-            case DASHBOARD_STATUS.APPROVING: statusText = 'APPROVING...'; statusIcon = <Text color="cyan"><Spinner type="dots"/></Text>; break;
-            default: statusText = 'LISTENING'; statusIcon = <Text color="green">●</Text>; //
-        }
-
-        let approvalStr: React.ReactNode = String(pendingApprovals).padStart(2, '0');
-        const commitStr: React.ReactNode = String(pendingCommits).padStart(2, '0');
-
-        if (status === DASHBOARD_STATUS.APPROVING) approvalStr = <Text color="cyan">(<Spinner type="dots"/>)</Text>;
-        if (status === DASHBOARD_STATUS.CONFIRM_APPROVE) {
-            approvalStr = <Text bold color="yellow">┌ {approvalStr} ┐</Text>;
-        }
-        
-        return (
-            <Text>
-                STATUS: {statusIcon} {statusText} · APPROVALS: {approvalStr} · COMMITS: {commitStr}
-            </Text>
-        );
-    };
-
-    const renderFooter = () => {
-        if (isModal) return (
-            <ActionFooter actions={DASHBOARD_FOOTER_ACTIONS.MODAL}/>
-        );
-        if (isProcessing) return <Text>Processing... This may take a moment.</Text>;
-
-		return <ActionFooter actions={DASHBOARD_FOOTER_ACTIONS.STANDARD({
-            status,
-            hasPending: pendingApprovals > 0,
-            hasApplied: pendingCommits > 0,
-        })} />;
-    };
-    
-    return (
-        <ScreenLayout
-            title="DASHBOARD"
-            footer={renderFooter()}
-            contextInfo={contextInfo}
-        >
-            <Box flexDirection="column" flexGrow={1}>
-                <Box>
-                    {renderStatusBar()}
-                </Box>
-                
-                {isModal && (
-                    <Box marginY={1}>
-                        <ConfirmationContent transactionsToConfirm={transactionsToConfirm} />
-                    </Box>
-                )}
-                
-                <Box marginTop={1}><Text bold underline> EVENT STREAM (Last 15 minutes)</Text></Box>
-                <Box flexDirection="column" marginTop={1} flexGrow={1}>
-                    {transactions.length === 0 && (
-                         <Box paddingLeft={2}><Text color="gray">Listening for changes... no events yet.</Text></Box>
-                    )}
-                    {transactions.slice(viewOffset, viewOffset + viewportHeight).map((tx, index) => {
-                        const actualIndex = viewOffset + index;
-                        const isExpanded = expandedTransactionId === tx.id;
-                        const isNew = newTransactionIds.has(tx.id);
-                        return (
-                            <React.Fragment key={tx.id}>
-                                <EventStreamItem
-                                    transaction={tx}
-                                    isSelected={!isModal && actualIndex === selectedTransactionIndex}
-                                    isExpanded={isExpanded}
-                                    isNew={isNew}
-                                />
-                                {isExpanded && <ExpandedEventInfo transaction={tx} />}
-                            </React.Fragment>
-                        );
-                    })}
-                </Box>
-            </Box>
-        </ScreenLayout>
-    );
-};
-
-export default DashboardScreen;
-```
-
-## File: src/hooks/useDashboardScreen.tsx
-```typescript
-import { useState, useEffect, useRef, useMemo } from 'react';
-import { useInput } from 'ink';
-import { useDashboardStore } from '../stores/dashboard.store';
-import { useAppStore } from '../stores/app.store';
-import { useCommitStore } from '../stores/commit.store';
-import { useTransactionStore } from '../stores/transaction.store';
-import { useReviewStore } from '../stores/review.store';
-import { useDetailStore } from '../stores/detail.store';
-import { useHistoryStore } from '../stores/history.store';
-import type { LayoutConfig } from './useLayout';
-import { DASHBOARD_STATUS } from '../constants/dashboard.constants';
-import { useViewport } from './useViewport';
-import { useListNavigator } from './useListNavigator';
-import path from 'node:path';
-import { execSync } from 'node:child_process';
-
-export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfig }) => {
-    const {
-        status,
-        selectedTransactionIndex,
-        expandedTransactionId,
-    } = useDashboardStore();
-    const allTransactions = useTransactionStore(s => s.transactions);
-
-    // Filter transactions to show only those from the last 15 minutes
-    const transactions = useMemo(() => {
-        const fifteenMinutesAgo = Date.now() - (15 * 60 * 1000);
-        return allTransactions.filter(tx => tx.timestamp > fifteenMinutesAgo);
-    }, [allTransactions]);
-    const [newTransactionIds, setNewTransactionIds] = useState(new Set<string>());
-    const prevTransactionIds = useRef(new Set(transactions.map(t => t.id)));
-
-    const pendingTransactions = useMemo(() =>
-        transactions.filter(tx => tx.status === 'PENDING'), [transactions]);
-    const appliedTransactions = useMemo(() =>
-        transactions.filter(tx => tx.status === 'APPLIED'), [transactions]);
-
-    const { viewOffset, viewportHeight } = useViewport({
-        selectedIndex: selectedTransactionIndex,
-        itemCount: transactions.length,
-        layoutConfig,
-    });
-
-    useEffect(() => {
-        const currentIds = new Set(transactions.map(t => t.id));
-        const newIds = new Set<string>();
-
-        for (const id of currentIds) {
-            if (!prevTransactionIds.current.has(id)) {
-                newIds.add(id);
-            }
-        }
-
-        if (newIds.size > 0) {
-            setNewTransactionIds(current => new Set([...current, ...newIds]));
-            newIds.forEach(id => {
-                setTimeout(() => {
-                    setNewTransactionIds(current => {
-                        const next = new Set(current);
-                        next.delete(id);
-                        return next;
-                    });
-                }, 1000);
-            });
-        }
-
-        prevTransactionIds.current = currentIds;
-    }, [transactions]);
-
-    const {
-        startApproveAll,
-        confirmAction,
-        cancelAction,
-        toggleExpand,
-    } = useDashboardStore(s => s.actions);
-    const appActions = useAppStore(s => s.actions);
-    const commitActions = useCommitStore(s => s.actions);
-
-    const pendingApprovals = pendingTransactions.length;
-    const pendingCommits = appliedTransactions.length;
-
-    const isModal = status === DASHBOARD_STATUS.CONFIRM_APPROVE;
-    const isProcessing = status === DASHBOARD_STATUS.APPROVING;
-
-    const viewDetails = () => {
-        const selectedTx = transactions[selectedTransactionIndex];
-        if (!selectedTx) return;
-
-        if (selectedTx.status === 'PENDING') {
-            useReviewStore.getState().actions.load(selectedTx.id);
-            appActions.showReviewScreen();
-        } else {
-            useDetailStore.getState().actions.load(selectedTx.id);
-            appActions.showTransactionDetailScreen();
-        }
-    };
-
-    useInput((_input, key) => {
-        if (key.return) confirmAction();
-        if (key.escape) cancelAction();
-    }, { isActive: isModal });
-
-    useListNavigator({
-        itemCount: transactions.length,
-        viewportHeight,
-        selectedIndex: selectedTransactionIndex,
-        onIndexChange: (index) => {
-            useDashboardStore.getState().actions.setSelectedIndex(index);
-            useDashboardStore.getState().actions.setExpandedTransactionId(null);
-        },
-        isActive: !isModal && !isProcessing,
-        onKey: (input, key) => {
-            if (key.leftArrow) {
-                if (expandedTransactionId) toggleExpand();
-                return;
-            }
-            if (key.rightArrow) {
-                if (transactions[selectedTransactionIndex]) {
-                    if (!expandedTransactionId) toggleExpand();
-                    else viewDetails();
-                }
-                return;
-            }
-            if (key.return) viewDetails();
-            if (input.toLowerCase() === 'a' && pendingApprovals > 0) startApproveAll();
-            if (input.toLowerCase() === 'c' && pendingCommits > 0) {
-                commitActions.prepareCommitScreen();
-                appActions.showGitCommitScreen();
-            }
-            if (input.toLowerCase() === 'l') {
-                useHistoryStore.getState().actions.load();
-                appActions.showTransactionHistoryScreen();
-            }
-        },
-    });
-
-    const transactionsToConfirm = status === DASHBOARD_STATUS.CONFIRM_APPROVE ? pendingTransactions : [];
-
-    const contextInfo = useMemo(() => {
-        try {
-            const cwd = process.cwd();
-            const parentDir = path.basename(path.dirname(cwd));
-            const currentDir = path.basename(cwd);
-            const shortCwd = `.../${parentDir}/${currentDir}`;
-            const gitBranch = execSync('git rev-parse --abbrev-ref HEAD').toString().trim();
-            return `[${shortCwd} @ ${gitBranch}]`;
-        } catch {
-            return '[Context unavailable]'; // Handle cases where not in a git repo, etc.
-        }
-    }, []);
-
-    return {
-        status,
-        transactions,
-        selectedTransactionIndex,
-        expandedTransactionId,
-        pendingApprovals,
-        pendingCommits,
-        isModal,
-        isProcessing,
-        newTransactionIds,
-        viewOffset,
-        viewportHeight,
-        transactionsToConfirm,
-        contextInfo,
-    };
-};
-```
-
-## File: src/hooks/useSplashScreen.tsx
-```typescript
-import { useState, useEffect, useRef } from 'react';
-import { useInput } from 'ink';
-import { useAppStore } from '../stores/app.store';
-import { UI_CONFIG } from '../config/ui.config';
-import { SPLASH_TIPS } from '../constants/splash.constants';
-import { useNotificationStore } from '../stores/notification.store';
-import { useConfigStore } from '../stores/config.store';
-import { useTransactionStore } from '../stores/transaction.store';
-import { CONFIG_FILE_NAME_JSON, STATE_DIRECTORY_NAME } from '../constants/fs.constants';
-import { ShellService } from '../services/shell.service';
-
-export const useSplashScreen = () => {
-    const showInitScreen = useAppStore(state => state.actions.showInitScreen);
-    const showDashboardScreen = useAppStore(state => state.actions.showDashboardScreen);
-    const [countdown, setCountdown] = useState<number>(UI_CONFIG.splash.initialCountdown);
-    const [visibleLogoLines, setVisibleLogoLines] = useState(0);
-    const [tip, setTip] = useState('');
-    const [updateState, setUpdateState] = useState<'checking' | 'success' | 'failed'>('checking');
-    const [updateMessage, setUpdateMessage] = useState('');
-    const [visibleSections, setVisibleSections] = useState(new Set<string>());
-    const [animationComplete, setAnimationComplete] = useState(false);
-
-    // Use a ref to manage timeouts to prevent memory leaks on fast unmount/skip
-    const timeouts = useRef<ReturnType<typeof setTimeout>[]>([]);
-
-    const clearAllTimeouts = () => {
-        timeouts.current.forEach(clearTimeout);
-        timeouts.current = [];
-    };
-
-    const checkIfAlreadyInitialized = async () => {
-        try {
-            const config = useConfigStore.getState().config;
-            const { transactions } = useTransactionStore.getState();
-
-            // Check if config is loaded and we have transactions
-            const hasConfig = config !== null && config.projectId === 'relaycode-new';
-            const hasTransactions = transactions.length > 0;
-
-            // Check git status
-            const gitCheck = await ShellService.executeShellCommand('git rev-parse --is-inside-work-tree');
-            const hasGit = gitCheck.exitCode === 0;
-
-            return hasConfig && hasTransactions && hasGit;
-        } catch {
-            return false;
-        }
-    };
-
-    const handleSkip = async () => {
-        clearAllTimeouts();
-        setAnimationComplete(true);
-        setVisibleLogoLines(100); // A high number to show all lines
-        setVisibleSections(new Set(['tagline', 'version', 'updateCheck', 'promo', 'links']));
-        setUpdateState('success');
-        setUpdateMessage('✓ You are up to date.');
-
-        const isInitialized = await checkIfAlreadyInitialized();
-        if (isInitialized) {
-            showDashboardScreen();
-        } else {
-            showInitScreen();
-        }
-    };
-
-    const runUpdateCheck = () => {
-        setUpdateState('checking');
-        setUpdateMessage('Checking for updates...');
-        timeouts.current.push(setTimeout(() => { setUpdateState('success'); setUpdateMessage('✓ You are up to date.'); }, 1500));
-    };
-
-    useInput((input) => {
-        const lowerInput = input.toLowerCase();
-        if (lowerInput === 'v') {
-            useNotificationStore.getState().actions.show({
-                type: 'info',
-                title: 'Opening Link',
-                message: 'Opening https://relay.noca.pro in your browser...',
-            });
-            return;
-        }
-        if (lowerInput === 'x') {
-            useNotificationStore.getState().actions.show({
-                type: 'info',
-                title: 'Opening Link',
-                message: 'Opening X/Twitter in your browser...',
-            });
-            return;
-        }
-        if (lowerInput === 'd') {
-            useNotificationStore.getState().actions.show({
-                type: 'info',
-                title: 'Opening Link',
-                message: 'Opening Discord invite in your browser...',
-            });
-            return;
-        }
-        if (lowerInput === 'g') {
-            useNotificationStore.getState().actions.show({
-                type: 'info',
-                title: 'Opening Link',
-                message: 'Opening GitHub repository in your browser...',
-            });
-            return;
-        }
-        if (updateState === 'failed') {
-            if (lowerInput === 'r') {
-                runUpdateCheck();
-                return;
-            }
-            if (lowerInput === 's') {
-                handleSkip();
-                return;
-            }
-        }
-
-        // Any other key skips
-        handleSkip(); 
-    });
-
-    useEffect(() => {
-        const t = (fn: () => void, delay: number) => timeouts.current.push(setTimeout(fn, delay));
-
-        const debugState = useAppStore.getState().splashScreenDebugState;
-        if (debugState === 'update-failed') {
-            useAppStore.getState().actions.setSplashScreenDebugState('default');
-            setVisibleLogoLines(100);
-            setVisibleSections(new Set(['tagline', 'version', 'updateCheck', 'promo', 'links']));
-            setUpdateState('failed');
-            setUpdateMessage('✗ Update check failed. Please check your connection.');
-            // Skip countdown and other animations, but don't auto-skip the screen
-            setAnimationComplete(true);
-            setCountdown(999); // Prevent auto-skip via countdown
-            if (!tip) {
-                setTip(SPLASH_TIPS[Math.floor(Math.random() * SPLASH_TIPS.length)]!);
-            }
-            return;
-        }
-
-        // Pick a random tip on mount
-        if (!tip) {
-            setTip(SPLASH_TIPS[Math.floor(Math.random() * SPLASH_TIPS.length)]!);
-        }
-
-        // 1. Animate logo
-        const logoTimer = setInterval(() => {
-            setVisibleLogoLines(l => {
-                if (l >= 4) { // Fix: was 3, which cut off the last line of the logo
-                    clearInterval(logoTimer);
-                    
-                    // 2. Animate sections
-                    t(() => setVisibleSections(s => new Set(s).add('tagline')), 100);
-                    t(() => setVisibleSections(s => new Set(s).add('version')), 300);
-                    t(() => {
-                        setVisibleSections(s => new Set(s).add('updateCheck'));
-                        runUpdateCheck();
-                    }, 600);
-
-                    t(() => setVisibleSections(s => new Set(s).add('promo')), 800);
-                    t(() => setVisibleSections(s => new Set(s).add('links')), 1000);
-                    t(() => setAnimationComplete(true), 1200);
-
-                    return l;
-                }
-                return l + 1;
-            });
-        }, 80);
-
-        // Cleanup
-        return () => {
-            clearInterval(logoTimer);
-            clearAllTimeouts();
-        };
-    }, [tip]);
-
-    useEffect(() => {
-        if (!animationComplete || updateState === 'failed') return;
-
-        if (countdown <= 0) {
-            handleSkip();
-            return;
-        }
-
-        const timer = setTimeout(() => {
-            setCountdown(c => c - 1);
-        }, 1000);
-        timeouts.current.push(timer);
-
-        return () => clearTimeout(timer);
-    }, [countdown, animationComplete, updateState]);
-
-    return { countdown, visibleLogoLines, visibleSections, animationComplete, tip, updateState, updateMessage };
-};
+}));
 ```
 
 ## File: eslint.config.js
@@ -1277,465 +234,6 @@ export default [
   },
   "exclude": ["relaycode.old"]
 }
-```
-
-## File: src/components/ReviewScreen.tsx
-```typescript
-import { Box, Text } from 'ink';
-import ContentView from './ContentView';
-import type { ScriptResult, FileItem, FileChangeType } from '../types/domain.types';
-import { useReviewScreen } from '../hooks/useReviewScreen';
-import { REVIEW_BODY_VIEWS, REVIEW_FOOTER_ACTIONS, BULK_REPAIR_OPTIONS, BULK_INSTRUCT_OPTIONS } from '../constants/review.constants';
-import ActionFooter from './ActionFooter';
-import { FILE_STATUS_UI } from '../constants/ui.constants';
-import ScreenLayout from './layout/ScreenLayout';
-
-// --- Sub-components ---
-
-const FileItemRow = ({ file, reviewState, isFocused }: {
-    file: FileItem;
-    reviewState: { status: string; error?: string; details?: string };
-    isFocused: boolean;
-}) => {
-    const ui = FILE_STATUS_UI[reviewState.status as keyof typeof FILE_STATUS_UI] || { icon: '[?]', color: 'gray' };
-
-    const typeColor = (type: FileChangeType) => {
-        switch (type) {
-            case 'ADD': return 'green';
-            case 'DEL': return 'red';
-            case 'REN': return 'yellow';
-            default: return 'white';
-        }
-    };
-
-    const diffStats = <Text>(+<Text color="green">{file.linesAdded}</Text>/-<Text color="red">{file.linesRemoved}</Text>)</Text>;
-    const strategy = file.strategy === 'standard-diff' ? 'diff' : file.strategy;
-    const prefix = isFocused ? '> ' : '  ';
-    const colorProps = isFocused ? { bold: true, color: 'cyan' } : {};
-
-    if (reviewState.status === 'FAILED') {
-        return (
-            <Box>
-                <Text {...colorProps}>
-                    {prefix}<Text color={ui.color}>{ui.icon} FAILED {file.path}</Text>
-                    <Text color="red">    ({reviewState.error})</Text>
-                </Text>
-            </Box>
-        );
-    }
-
-    if (reviewState.status === 'AWAITING') {
-        return (
-            <Box>
-                <Text {...colorProps}>
-                    {prefix}<Text color={ui.color}>{ui.icon} AWAITING {file.path}</Text>
-                    <Text color="yellow">    ({reviewState.details})</Text>
-                </Text>
-            </Box>
-        );
-    }
-
-    if (reviewState.status === 'PENDING') {
-        return (
-            <Box>
-                <Text {...colorProps}>
-                    {prefix}<Text color={ui.color}>{ui.icon} PENDING {file.path}</Text>
-                </Text>
-            </Box>
-        );
-    }
-
-    if (reviewState.status === 'RE_APPLYING') {
-        return (
-             <Box>
-                <Text {...colorProps}>
-                    {prefix}<Text color={ui.color}>{ui.icon} RE-APPLYING... {file.path}</Text>
-                    <Text color="cyan"> (using &apos;replace&apos; strategy)</Text>
-                </Text>
-            </Box>
-        );
-    }
-
-    return (
-        <Box>
-            <Text {...colorProps}>
-                {prefix}<Text color={ui.color}>{ui.icon}</Text> {file.type}{' '}
-                <Text color={typeColor(file.type)}>{file.path}</Text>{' '}
-                {diffStats} [{strategy}]
-            </Text>
-        </Box>
-    );
-};
-
-const ScriptItemRow = ({
-    script,
-    isSelected,
-    isExpanded,
-}: {
-    script: ScriptResult;
-    isSelected: boolean;
-    isExpanded: boolean;
-}) => {
-    const icon = script.success ? '✓' : '✗';
-    const iconColor = script.success ? 'green' : 'red';
-    const arrow = isExpanded ? '▾' : '▸';
-    const prefix = isSelected ? '> ' : '  ';
-    
-    // Extract script type from command (e.g., "bun run test" -> "Post-Command", "bun run lint" -> "Linter")
-    const scriptType = script.command.includes('test') ? 'Post-Command' : 
-                      script.command.includes('lint') ? 'Linter' : 
-                      'Script';
-
-    return (
-        <Box>
-            <Text bold={isSelected} color={isSelected ? 'cyan' : undefined}>
-                {prefix}<Text color={iconColor}>{icon}</Text> {scriptType}: `{script.command}` ({script.duration}s) {arrow}{' '}
-                {script.summary}
-            </Text>
-        </Box>
-    );
-};
-
-// --- Main Component ---
-
-const ReviewScreen = () => {
-    const {
-        transaction,
-        files,
-        scripts = [],
-        patchStatus,
-        selectedItemIndex,
-        bodyView,
-        scriptErrorIndex,
-        fileReviewStates,
-        numFiles,
-        approvedFilesCount,
-        totalLinesAdded,
-        totalLinesRemoved,
-        selectedBulkRepairOptionIndex,
-        selectedBulkInstructOptionIndex,
-        navigableItems,
-        navigableItemsInView,
-        viewOffset,
-        contentScrollIndex,
-        availableBodyHeight,
-        hasRejectedFiles,
-    } = useReviewScreen();
-
-    if (!transaction) {
-        return <Text>Loading review...</Text>;
-    }
-    const { hash, message = '', prompt = '', reasoning = '' } = transaction;
-    const firstLineOfMessage = message.split('\n')[0];
-
-    const renderBody = () => {
-        if (bodyView === REVIEW_BODY_VIEWS.NONE) return null;
-
-        if (bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE) {
-            return (
-                <Box flexDirection="column">
-                    <ContentView
-                        title="COMMIT MESSAGE"
-                        content={message}
-                        scrollIndex={contentScrollIndex}
-                        maxHeight={Math.max(1, availableBodyHeight)}
-                    />
-                </Box>
-            );
-        }
-
-        if (bodyView === REVIEW_BODY_VIEWS.PROMPT) {
-            return (
-                <Box flexDirection="column">
-                    <ContentView
-                        title="PROMPT"
-                        content={prompt}
-                        scrollIndex={contentScrollIndex}
-                        maxHeight={Math.max(1, availableBodyHeight)}
-                    />
-                </Box>
-            );
-        }
-
-        if (bodyView === REVIEW_BODY_VIEWS.REASONING) {
-            const reasoningLinesCount = reasoning.split('\n').length;
-            const visibleLinesCount = 10;
-            return (
-                <Box flexDirection="column">
-                    <ContentView
-                        title="REASONING"
-                        content={reasoning}
-                        scrollIndex={contentScrollIndex}
-                        maxHeight={Math.max(1, availableBodyHeight)}
-                    />
-                    {reasoningLinesCount > visibleLinesCount && (
-                        <Text color="gray">
-                            Showing lines {contentScrollIndex + 1}-{Math.min(contentScrollIndex + visibleLinesCount, reasoningLinesCount)}{' '}
-                            of {reasoningLinesCount}
-                        </Text>
-                    )}
-                </Box>
-            );
-        }
-        
-        if (bodyView === REVIEW_BODY_VIEWS.DIFF) {
-            const currentItem = navigableItems[selectedItemIndex];
-            const selectedFile = currentItem?.type === 'file' ? files.find(f => f.id === currentItem.id) : undefined;
-            if (!selectedFile) return null;
-            return (
-                <ContentView
-                    title={`DIFF: ${selectedFile.path}`}
-                    content={selectedFile.diff}
-                    highlight="diff"
-                    isExpanded={true}
-                    scrollIndex={contentScrollIndex}
-                />
-            );
-        }
-
-        if (bodyView === REVIEW_BODY_VIEWS.SCRIPT_OUTPUT) {
-             const currentItem = navigableItems[selectedItemIndex];
-             const scriptItems = navigableItems.filter((i): i is { type: 'script'; id: string } => i.type === 'script');
-             const scriptIndex = currentItem?.type === 'script'
-                ? scriptItems.findIndex(i => i.id === currentItem.id)
-                : -1;
-             const selectedScript = scripts[scriptIndex] || null;
-             if (!selectedScript) return null;
-             
-             const outputLines = selectedScript.output.split('\n');
-             const errorLines = outputLines.filter((line: string) =>
-                line.includes('Error') || line.includes('Warning'),
-             );
-             
-             return (
-                <Box flexDirection="column">
-                    <Text>
-                        {selectedScript.command.includes('lint') ? 'LINTER' : 'SCRIPT'} OUTPUT: `{selectedScript.command}`
-                    </Text>
-                    <Box marginTop={1} flexDirection="column">
-                        {outputLines.map((line: string, index: number) => {
-                            const isError = line.includes('Error');
-                            const isWarning = line.includes('Warning');
-                            const isHighlighted = errorLines[scriptErrorIndex] === line;
-                            
-                            return (
-                                <Text 
-                                    key={index} 
-                                    color={isError ? 'red' : isWarning ? 'yellow' : undefined}
-                                    bold={isHighlighted}
-                                    backgroundColor={isHighlighted ? 'blue' : undefined}
-                                >
-                                    {line}
-                                </Text>
-                            );
-                        })}
-                    </Box>
-                    {errorLines.length > 0 && (
-                        <Text color="gray">
-                            Error {scriptErrorIndex + 1} of {errorLines.length} highlighted
-                        </Text>
-                    )}
-                </Box>
-             );
-        }
-
-        if (bodyView === REVIEW_BODY_VIEWS.CONFIRM_HANDOFF) {
-            return (
-                <Box flexDirection="column" gap={1}>
-                    <Text bold>HANDOFF TO EXTERNAL AGENT</Text>
-                    <Box flexDirection="column">
-                        <Text>This action will:</Text>
-                        <Text>1. Copy a detailed prompt to your clipboard for an agentic AI.</Text>
-                        <Text>2. Mark the current transaction as &apos;Handoff&apos; and close this review.</Text>
-                        <Text>3. Assume that you and the external agent will complete the work.</Text>
-                    </Box>
-                    <Text>Relaycode will NOT wait for a new patch. This is a final action.</Text>
-                    <Text bold color="yellow">Are you sure you want to proceed?</Text>
-                </Box>
-            );
-        }
-
-        if (bodyView === REVIEW_BODY_VIEWS.BULK_REPAIR) {
-            const failedFiles = files.filter((f: FileItem) => fileReviewStates.get(f.id)?.status === 'FAILED');
-
-            return (
-                <Box flexDirection="column" gap={1}>
-                    <Text bold>BULK REPAIR ACTION</Text>
-
-                    <Box flexDirection="column">
-                        <Text>The following {failedFiles.length} files failed to apply:</Text>
-                        {failedFiles.map((file: FileItem) => (
-                            <Text key={file.id}>- {file.path}</Text>
-                        ))}
-                    </Box>
-
-                    <Text>How would you like to proceed?</Text>
-
-                    <Box flexDirection="column">
-                        {BULK_REPAIR_OPTIONS.map((opt, i) => (
-                            <Text key={i} color={selectedBulkRepairOptionIndex === i ? 'cyan' : undefined}>
-                                {selectedBulkRepairOptionIndex === i ? '> ' : '  '}
-                                {opt}
-                            </Text>
-                        ))}
-                    </Box>
-                </Box>
-            );
-        }
-
-        if (bodyView === REVIEW_BODY_VIEWS.BULK_INSTRUCT) {
-            const rejectedFiles = files.filter((f: FileItem) => fileReviewStates.get(f.id)?.status === 'REJECTED');
-
-            return (
-                <Box flexDirection="column" gap={1}>
-                    <Text bold>BULK INSTRUCTION ACTION</Text>
-
-                    <Box flexDirection="column">
-                        <Text>The following {rejectedFiles.length} files were rejected:</Text>
-                        {rejectedFiles.map((file: FileItem) => (
-                            <Text key={file.id}>- {file.path}</Text>
-                        ))}
-                    </Box>
-                    <Box flexDirection="column" marginTop={1}>
-                        {BULK_INSTRUCT_OPTIONS.map((opt, i) => (
-                            <Text key={i} color={selectedBulkInstructOptionIndex === i ? 'cyan' : undefined}>
-                                {selectedBulkInstructOptionIndex === i ? '> ' : '  '}
-                                {opt}
-                            </Text>
-                        ))}
-                    </Box>
-                </Box>
-            );
-        }
-
-        return null;
-    };
-
-    const renderFooter = () => {
-        // Contextual footer for body views
-        switch (bodyView) {
-            case REVIEW_BODY_VIEWS.COMMIT_MESSAGE:
-                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.COMMIT_MESSAGE_VIEW}/>;
-            case REVIEW_BODY_VIEWS.PROMPT:
-                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.PROMPT_VIEW} />;
-            case REVIEW_BODY_VIEWS.DIFF:
-                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.DIFF_VIEW}/>;
-            case REVIEW_BODY_VIEWS.REASONING:
-                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.REASONING_VIEW}/>;
-            case REVIEW_BODY_VIEWS.SCRIPT_OUTPUT:
-                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.SCRIPT_OUTPUT_VIEW}/>;
-            case REVIEW_BODY_VIEWS.BULK_REPAIR:
-                return <Text>{REVIEW_FOOTER_ACTIONS.BULK_REPAIR_VIEW.text}</Text>;
-            case REVIEW_BODY_VIEWS.BULK_INSTRUCT:
-                return <Text>{REVIEW_FOOTER_ACTIONS.BULK_INSTRUCT_VIEW.text}</Text>;
-            case REVIEW_BODY_VIEWS.CONFIRM_HANDOFF:
-                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.HANDOFF_CONFIRM_VIEW}/>;
-        }
-
-        // Dynamic Main footer
-        const currentItem = navigableItems[selectedItemIndex];
-        const hasFailedFiles = Array.from(fileReviewStates.values()).some(s => s.status === 'FAILED');
-        const fileState = currentItem?.type === 'file' ? fileReviewStates.get(currentItem.id) : undefined;
-
-        const footerConfig = {
-            isFileSelected: currentItem?.type === 'file',
-            fileStatus: fileState?.status as 'FAILED' | 'REJECTED' | 'OTHER' | undefined,
-            currentItemType: currentItem?.type as 'file' | 'script' | 'reasoning' | 'prompt' | undefined,
-            hasFailedFiles,
-            hasRejectedFiles,
-            hasApprovedFiles: approvedFilesCount > 0,
-        };
-        return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.MAIN_VIEW(footerConfig)} />;
-    };
-
-    return (
-        <ScreenLayout title="REVIEW" footer={renderFooter()}>
-            {/* Navigator Section */}
-            <Box flexDirection="column" marginY={1}>
-                <Box flexDirection="column">
-                    <Text>{hash} · {firstLineOfMessage}</Text>
-                    <Box>
-                        <Text>
-                            (<Text color="green">+{totalLinesAdded}</Text>/<Text color="red">-{totalLinesRemoved}</Text>)
-                            {' '}| {numFiles} Files · ({approvedFilesCount}/{numFiles} Appr)
-                            {' '}| Showing {viewOffset + 1}-
-                            {Math.min(viewOffset + navigableItemsInView.length, navigableItems.length)}{' '}
-                            of {navigableItems.length}
-                        </Text>
-                        {patchStatus === 'PARTIAL_FAILURE' && scripts.length === 0 && (
-                            <Text> · Scripts: SKIPPED</Text>
-                        )}
-                        {patchStatus === 'PARTIAL_FAILURE' && <Text color="red" bold> · MULTIPLE PATCHES FAILED</Text>}
-                    </Box>
-                </Box>
-
-                <Box flexDirection="column" marginTop={1}>
-                    <Text color={navigableItems[selectedItemIndex]?.type === 'commit_message' ? 'cyan' : undefined}>
-                        {navigableItems[selectedItemIndex]?.type === 'commit_message' ? '> ' : '  '}
-                        (M)essage {bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE ? '▾' : '▸'}{' '}
-                        {firstLineOfMessage.substring(0, 50)}...
-                    </Text>
-                    <Text color={navigableItems[selectedItemIndex]?.type === 'prompt' ? 'cyan' : undefined}>
-                        {navigableItems[selectedItemIndex]?.type === 'prompt' ? '> ' : '  '}
-                        (P)rompt ▸ {prompt.substring(0, 50)}...
-                    </Text>
-                    <Text color={navigableItems[selectedItemIndex]?.type === 'reasoning' ? 'cyan' : undefined}>
-                        {navigableItems[selectedItemIndex]?.type === 'reasoning' ? '> ' : '  '}
-                        (R)easoning ({reasoning.split('\n\n').length} steps){' '}
-                        {bodyView === REVIEW_BODY_VIEWS.REASONING ? '▾' : '▸'}{' '}
-                        {(reasoning.split('\n')[0] ?? '').substring(0, 40)}...
-                    </Text>
-                </Box>
-            </Box>
-
-            {/* Script Results (if any) */}
-            {scripts.length > 0 && navigableItemsInView.some(i => i.type === 'script') && (
-                <>
-                    <Box flexDirection="column" marginY={1}>
-                        {scripts.map((script: ScriptResult) => {
-                            const itemInViewIndex = navigableItemsInView.findIndex(i => i.type === 'script' && i.id === script.command);
-                            if (itemInViewIndex === -1) return null;
-                            
-                            const isSelected = selectedItemIndex === viewOffset + itemInViewIndex;
-                            return (
-                                <ScriptItemRow
-                                    key={script.command} script={script}
-                                    isSelected={isSelected}
-                                    isExpanded={bodyView === REVIEW_BODY_VIEWS.SCRIPT_OUTPUT && isSelected}
-                                />
-                            );
-                        })}
-                    </Box>
-                </>
-            )}
-            
-            {/* Files Section */}
-            <Box flexDirection="column" marginY={1}>
-                <Text bold>FILES</Text>
-                {files.map((file: FileItem) => {
-                    const itemInViewIndex = navigableItemsInView.findIndex(i => i.type === 'file' && i.id === file.id);
-                    if (itemInViewIndex === -1) return null; // Only render if visible
-
-                    const isFocused = selectedItemIndex === viewOffset + itemInViewIndex;
-                    const reviewState = fileReviewStates.get(file.id);
-                    
-                    return (
-                        <FileItemRow key={file.id} file={file} isFocused={isFocused} reviewState={reviewState || { status: 'AWAITING' }} />
-                    );
-                })}
-            </Box>
-
-            {/* Body Viewport */}
-            {bodyView !== REVIEW_BODY_VIEWS.NONE && (
-                <Box marginY={1}>
-                    {renderBody()}
-                </Box>
-            )}
-        </ScreenLayout>
-    );
-};
-
-export default ReviewScreen;
 ```
 
 ## File: src/hooks/useReviewScreen.tsx
@@ -2179,69 +677,683 @@ export const useReviewScreen = () => {
 };
 ```
 
-## File: src/types/domain.types.ts
+## File: src/components/ReviewScreen.tsx
 ```typescript
-import type { FileOperation } from 'relaycode-core';
+import { Box, Text } from 'ink';
+import ContentView from './ContentView';
+import type { ScriptResult, FileItem, FileChangeType } from '../types/domain.types';
+import { useReviewScreen } from '../hooks/useReviewScreen';
+import { REVIEW_BODY_VIEWS, REVIEW_FOOTER_ACTIONS, BULK_REPAIR_OPTIONS, BULK_INSTRUCT_OPTIONS } from '../constants/review.constants';
+import ActionFooter from './ActionFooter';
+import { FILE_STATUS_UI } from '../constants/ui.constants';
+import ScreenLayout from './layout/ScreenLayout';
 
-// --- Core Domain Models ---
+// --- Sub-components ---
 
-/** The type of change applied to a file. */
-export type FileChangeType = 'MOD' | 'ADD' | 'DEL' | 'REN';
+const FileItemRow = ({ file, reviewState, isFocused }: {
+    file: FileItem;
+    reviewState: { status: string; error?: string; details?: string };
+    isFocused: boolean;
+}) => {
+    const ui = FILE_STATUS_UI[reviewState.status as keyof typeof FILE_STATUS_UI] || { icon: '[?]', color: 'gray' };
 
-/** The review status of a file within a transaction. */
-export type FileReviewStatus = 'FAILED' | 'APPROVED' | 'REJECTED' | 'PENDING' | 'AWAITING' | 'RE_APPLYING';
-
-/** The result of a script execution. */
-export interface ScriptResult {
-    command: string;
-    success: boolean;
-    duration: number;
-    summary: string;
-    output: string;
-}
-
-/** The unified representation of a file change within a transaction. */
-export interface FileItem {
-    id: string;
-    path: string;
-    diff: string;
-    linesAdded: number;
-    linesRemoved: number;
-    type: FileChangeType;
-    strategy?: 'replace' | 'standard-diff' | 'search-replace';
-}
-
-/** The lifecycle status of a transaction. */
-export type TransactionStatus =
-    | 'PENDING'
-    | 'APPLIED'
-    | 'COMMITTING'
-    | 'COMMITTED'
-    | 'FAILED'
-    | 'REVERTED'
-    | 'IN-PROGRESS'
-    | 'HANDOFF'
-    | 'REJECTED';
-
-/** The central data model for a code modification transaction. */
-export interface Transaction {
-    id: string;
-    timestamp: number;
-    status: TransactionStatus;
-    hash: string;
-    message: string;
-    prompt?: string;
-    reasoning?: string;
-    error?: string;
-    files?: FileItem[];
-    scripts?: ScriptResult[];
-    stats?: {
-        files: number;
-        linesAdded: number;
-        linesRemoved: number;
+    const typeColor = (type: FileChangeType) => {
+        switch (type) {
+            case 'ADD': return 'green';
+            case 'DEL': return 'red';
+            case 'REN': return 'yellow';
+            default: return 'white';
+        }
     };
-    operations?: FileOperation[];
+
+    const diffStats = <Text>(+<Text color="green">{file.linesAdded}</Text>/-<Text color="red">{file.linesRemoved}</Text>)</Text>;
+    const strategy = file.strategy === 'standard-diff' ? 'diff' : file.strategy;
+    const prefix = isFocused ? '> ' : '  ';
+    const colorProps = isFocused ? { bold: true, color: 'cyan' } : {};
+
+    if (reviewState.status === 'FAILED') {
+        return (
+            <Box>
+                <Text {...colorProps}>
+                    {prefix}<Text color={ui.color}>{ui.icon} FAILED {file.path}</Text>
+                    <Text color="red">    ({reviewState.error})</Text>
+                </Text>
+            </Box>
+        );
+    }
+
+    if (reviewState.status === 'AWAITING') {
+        return (
+            <Box>
+                <Text {...colorProps}>
+                    {prefix}<Text color={ui.color}>{ui.icon} AWAITING {file.path}</Text>
+                    <Text color="yellow">    ({reviewState.details})</Text>
+                </Text>
+            </Box>
+        );
+    }
+
+    if (reviewState.status === 'PENDING') {
+        return (
+            <Box>
+                <Text {...colorProps}>
+                    {prefix}<Text color={ui.color}>{ui.icon} PENDING {file.path}</Text>
+                </Text>
+            </Box>
+        );
+    }
+
+    if (reviewState.status === 'RE_APPLYING') {
+        return (
+             <Box>
+                <Text {...colorProps}>
+                    {prefix}<Text color={ui.color}>{ui.icon} RE-APPLYING... {file.path}</Text>
+                    <Text color="cyan"> (using &apos;replace&apos; strategy)</Text>
+                </Text>
+            </Box>
+        );
+    }
+
+    return (
+        <Box>
+            <Text {...colorProps}>
+                {prefix}<Text color={ui.color}>{ui.icon}</Text> {file.type}{' '}
+                <Text color={typeColor(file.type)}>{file.path}</Text>{' '}
+                {diffStats} [{strategy}]
+            </Text>
+        </Box>
+    );
+};
+
+const ScriptItemRow = ({
+    script,
+    isSelected,
+    isExpanded,
+}: {
+    script: ScriptResult;
+    isSelected: boolean;
+    isExpanded: boolean;
+}) => {
+    const icon = script.success ? '✓' : '✗';
+    const iconColor = script.success ? 'green' : 'red';
+    const arrow = isExpanded ? '▾' : '▸';
+    const prefix = isSelected ? '> ' : '  ';
+    
+    // Extract script type from command (e.g., "bun run test" -> "Post-Command", "bun run lint" -> "Linter")
+    const scriptType = script.command.includes('test') ? 'Post-Command' : 
+                      script.command.includes('lint') ? 'Linter' : 
+                      'Script';
+
+    return (
+        <Box>
+            <Text bold={isSelected} color={isSelected ? 'cyan' : undefined}>
+                {prefix}<Text color={iconColor}>{icon}</Text> {scriptType}: `{script.command}` ({script.duration}s) {arrow}{' '}
+                {script.summary}
+            </Text>
+        </Box>
+    );
+};
+
+// --- Main Component ---
+
+const ReviewScreen = () => {
+    const {
+        transaction,
+        files,
+        scripts = [],
+        patchStatus,
+        selectedItemIndex,
+        bodyView,
+        scriptErrorIndex,
+        fileReviewStates,
+        numFiles,
+        approvedFilesCount,
+        totalLinesAdded,
+        totalLinesRemoved,
+        selectedBulkRepairOptionIndex,
+        selectedBulkInstructOptionIndex,
+        navigableItems,
+        navigableItemsInView,
+        viewOffset,
+        contentScrollIndex,
+        availableBodyHeight,
+        hasRejectedFiles,
+    } = useReviewScreen();
+
+    if (!transaction) {
+        return <Text>Loading review...</Text>;
+    }
+    const { hash, message = '', prompt = '', reasoning = '' } = transaction;
+    const firstLineOfMessage = message.split('\n')[0] ?? '';
+
+    const renderBody = () => {
+        if (bodyView === REVIEW_BODY_VIEWS.NONE) return null;
+
+        if (bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE) {
+            return (
+                <Box flexDirection="column">
+                    <ContentView
+                        title="COMMIT MESSAGE"
+                        content={message}
+                        scrollIndex={contentScrollIndex}
+                        maxHeight={Math.max(1, availableBodyHeight)}
+                    />
+                </Box>
+            );
+        }
+
+        if (bodyView === REVIEW_BODY_VIEWS.PROMPT) {
+            return (
+                <Box flexDirection="column">
+                    <ContentView
+                        title="PROMPT"
+                        content={prompt}
+                        scrollIndex={contentScrollIndex}
+                        maxHeight={Math.max(1, availableBodyHeight)}
+                    />
+                </Box>
+            );
+        }
+
+        if (bodyView === REVIEW_BODY_VIEWS.REASONING) {
+            const reasoningLinesCount = reasoning.split('\n').length;
+            const visibleLinesCount = 10;
+            return (
+                <Box flexDirection="column">
+                    <ContentView
+                        title="REASONING"
+                        content={reasoning}
+                        scrollIndex={contentScrollIndex}
+                        maxHeight={Math.max(1, availableBodyHeight)}
+                    />
+                    {reasoningLinesCount > visibleLinesCount && (
+                        <Text color="gray">
+                            Showing lines {contentScrollIndex + 1}-{Math.min(contentScrollIndex + visibleLinesCount, reasoningLinesCount)}{' '}
+                            of {reasoningLinesCount}
+                        </Text>
+                    )}
+                </Box>
+            );
+        }
+        
+        if (bodyView === REVIEW_BODY_VIEWS.DIFF) {
+            const currentItem = navigableItems[selectedItemIndex];
+            const selectedFile = currentItem?.type === 'file' ? files.find(f => f.id === currentItem.id) : undefined;
+            if (!selectedFile) return null;
+            return (
+                <ContentView
+                    title={`DIFF: ${selectedFile.path}`}
+                    content={selectedFile.diff}
+                    highlight="diff"
+                    isExpanded={true}
+                    scrollIndex={contentScrollIndex}
+                />
+            );
+        }
+
+        if (bodyView === REVIEW_BODY_VIEWS.SCRIPT_OUTPUT) {
+             const currentItem = navigableItems[selectedItemIndex];
+             const scriptItems = navigableItems.filter((i): i is { type: 'script'; id: string } => i.type === 'script');
+             const scriptIndex = currentItem?.type === 'script'
+                ? scriptItems.findIndex(i => i.id === currentItem.id)
+                : -1;
+             const selectedScript = scripts[scriptIndex] || null;
+             if (!selectedScript) return null;
+             
+             const outputLines = selectedScript.output.split('\n');
+             const errorLines = outputLines.filter((line: string) =>
+                line.includes('Error') || line.includes('Warning'),
+             );
+             
+             return (
+                <Box flexDirection="column">
+                    <Text>
+                        {selectedScript.command.includes('lint') ? 'LINTER' : 'SCRIPT'} OUTPUT: `{selectedScript.command}`
+                    </Text>
+                    <Box marginTop={1} flexDirection="column">
+                        {outputLines.map((line: string, index: number) => {
+                            const isError = line.includes('Error');
+                            const isWarning = line.includes('Warning');
+                            const isHighlighted = errorLines[scriptErrorIndex] === line;
+                            
+                            return (
+                                <Text 
+                                    key={index} 
+                                    color={isError ? 'red' : isWarning ? 'yellow' : undefined}
+                                    bold={isHighlighted}
+                                    backgroundColor={isHighlighted ? 'blue' : undefined}
+                                >
+                                    {line}
+                                </Text>
+                            );
+                        })}
+                    </Box>
+                    {errorLines.length > 0 && (
+                        <Text color="gray">
+                            Error {scriptErrorIndex + 1} of {errorLines.length} highlighted
+                        </Text>
+                    )}
+                </Box>
+             );
+        }
+
+        if (bodyView === REVIEW_BODY_VIEWS.CONFIRM_HANDOFF) {
+            return (
+                <Box flexDirection="column" gap={1}>
+                    <Text bold>HANDOFF TO EXTERNAL AGENT</Text>
+                    <Box flexDirection="column">
+                        <Text>This action will:</Text>
+                        <Text>1. Copy a detailed prompt to your clipboard for an agentic AI.</Text>
+                        <Text>2. Mark the current transaction as &apos;Handoff&apos; and close this review.</Text>
+                        <Text>3. Assume that you and the external agent will complete the work.</Text>
+                    </Box>
+                    <Text>Relaycode will NOT wait for a new patch. This is a final action.</Text>
+                    <Text bold color="yellow">Are you sure you want to proceed?</Text>
+                </Box>
+            );
+        }
+
+        if (bodyView === REVIEW_BODY_VIEWS.BULK_REPAIR) {
+            const failedFiles = files.filter((f: FileItem) => fileReviewStates.get(f.id)?.status === 'FAILED');
+
+            return (
+                <Box flexDirection="column" gap={1}>
+                    <Text bold>BULK REPAIR ACTION</Text>
+
+                    <Box flexDirection="column">
+                        <Text>The following {failedFiles.length} files failed to apply:</Text>
+                        {failedFiles.map((file: FileItem) => (
+                            <Text key={file.id}>- {file.path}</Text>
+                        ))}
+                    </Box>
+
+                    <Text>How would you like to proceed?</Text>
+
+                    <Box flexDirection="column">
+                        {BULK_REPAIR_OPTIONS.map((opt, i) => (
+                            <Text key={i} color={selectedBulkRepairOptionIndex === i ? 'cyan' : undefined}>
+                                {selectedBulkRepairOptionIndex === i ? '> ' : '  '}
+                                {opt}
+                            </Text>
+                        ))}
+                    </Box>
+                </Box>
+            );
+        }
+
+        if (bodyView === REVIEW_BODY_VIEWS.BULK_INSTRUCT) {
+            const rejectedFiles = files.filter((f: FileItem) => fileReviewStates.get(f.id)?.status === 'REJECTED');
+
+            return (
+                <Box flexDirection="column" gap={1}>
+                    <Text bold>BULK INSTRUCTION ACTION</Text>
+
+                    <Box flexDirection="column">
+                        <Text>The following {rejectedFiles.length} files were rejected:</Text>
+                        {rejectedFiles.map((file: FileItem) => (
+                            <Text key={file.id}>- {file.path}</Text>
+                        ))}
+                    </Box>
+                    <Box flexDirection="column" marginTop={1}>
+                        {BULK_INSTRUCT_OPTIONS.map((opt, i) => (
+                            <Text key={i} color={selectedBulkInstructOptionIndex === i ? 'cyan' : undefined}>
+                                {selectedBulkInstructOptionIndex === i ? '> ' : '  '}
+                                {opt}
+                            </Text>
+                        ))}
+                    </Box>
+                </Box>
+            );
+        }
+
+        return null;
+    };
+
+    const renderFooter = () => {
+        // Contextual footer for body views
+        switch (bodyView) {
+            case REVIEW_BODY_VIEWS.COMMIT_MESSAGE:
+                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.COMMIT_MESSAGE_VIEW}/>;
+            case REVIEW_BODY_VIEWS.PROMPT:
+                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.PROMPT_VIEW} />;
+            case REVIEW_BODY_VIEWS.DIFF:
+                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.DIFF_VIEW}/>;
+            case REVIEW_BODY_VIEWS.REASONING:
+                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.REASONING_VIEW}/>;
+            case REVIEW_BODY_VIEWS.SCRIPT_OUTPUT:
+                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.SCRIPT_OUTPUT_VIEW}/>;
+            case REVIEW_BODY_VIEWS.BULK_REPAIR:
+                return <Text>{REVIEW_FOOTER_ACTIONS.BULK_REPAIR_VIEW.text}</Text>;
+            case REVIEW_BODY_VIEWS.BULK_INSTRUCT:
+                return <Text>{REVIEW_FOOTER_ACTIONS.BULK_INSTRUCT_VIEW.text}</Text>;
+            case REVIEW_BODY_VIEWS.CONFIRM_HANDOFF:
+                return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.HANDOFF_CONFIRM_VIEW}/>;
+        }
+
+        // Dynamic Main footer
+        const currentItem = navigableItems[selectedItemIndex];
+        const hasFailedFiles = Array.from(fileReviewStates.values()).some(s => s.status === 'FAILED');
+        const fileState = currentItem?.type === 'file' ? fileReviewStates.get(currentItem.id) : undefined;
+
+        const footerConfig = {
+            isFileSelected: currentItem?.type === 'file',
+            fileStatus: fileState?.status as 'FAILED' | 'REJECTED' | 'OTHER' | undefined,
+            currentItemType: currentItem?.type as 'file' | 'script' | 'reasoning' | 'prompt' | undefined,
+            hasFailedFiles,
+            hasRejectedFiles,
+            hasApprovedFiles: approvedFilesCount > 0,
+        };
+        return <ActionFooter actions={REVIEW_FOOTER_ACTIONS.MAIN_VIEW(footerConfig)} />;
+    };
+
+    return (
+        <ScreenLayout title="REVIEW" footer={renderFooter()}>
+            {/* Navigator Section */}
+            <Box flexDirection="column" marginY={1}>
+                <Box flexDirection="column">
+                    <Text>{hash} · {firstLineOfMessage}</Text>
+                    <Box>
+                        <Text>
+                            (<Text color="green">+{totalLinesAdded}</Text>/<Text color="red">-{totalLinesRemoved}</Text>)
+                            {' '}| {numFiles} Files · ({approvedFilesCount}/{numFiles} Appr)
+                            {' '}| Showing {viewOffset + 1}-
+                            {Math.min(viewOffset + navigableItemsInView.length, navigableItems.length)}{' '}
+                            of {navigableItems.length}
+                        </Text>
+                        {patchStatus === 'PARTIAL_FAILURE' && scripts.length === 0 && (
+                            <Text> · Scripts: SKIPPED</Text>
+                        )}
+                        {patchStatus === 'PARTIAL_FAILURE' && <Text color="red" bold> · MULTIPLE PATCHES FAILED</Text>}
+                    </Box>
+                </Box>
+
+                <Box flexDirection="column" marginTop={1}>
+                    <Text color={navigableItems[selectedItemIndex]?.type === 'commit_message' ? 'cyan' : undefined}>
+                        {navigableItems[selectedItemIndex]?.type === 'commit_message' ? '> ' : '  '}
+                        (M)essage {bodyView === REVIEW_BODY_VIEWS.COMMIT_MESSAGE ? '▾' : '▸'}{' '}
+                        {firstLineOfMessage.substring(0, 50)}...
+                    </Text>
+                    <Text color={navigableItems[selectedItemIndex]?.type === 'prompt' ? 'cyan' : undefined}>
+                        {navigableItems[selectedItemIndex]?.type === 'prompt' ? '> ' : '  '}
+                        (P)rompt ▸ {prompt.substring(0, 50)}...
+                    </Text>
+                    <Text color={navigableItems[selectedItemIndex]?.type === 'reasoning' ? 'cyan' : undefined}>
+                        {navigableItems[selectedItemIndex]?.type === 'reasoning' ? '> ' : '  '}
+                        (R)easoning ({reasoning.split('\n\n').length} steps){' '}
+                        {bodyView === REVIEW_BODY_VIEWS.REASONING ? '▾' : '▸'}{' '}
+                        {(reasoning.split('\n')[0] ?? '').substring(0, 40)}...
+                    </Text>
+                </Box>
+            </Box>
+
+            {/* Script Results (if any) */}
+            {scripts.length > 0 && navigableItemsInView.some(i => i.type === 'script') && (
+                <>
+                    <Box flexDirection="column" marginY={1}>
+                        {scripts.map((script: ScriptResult) => {
+                            const itemInViewIndex = navigableItemsInView.findIndex(i => i.type === 'script' && i.id === script.command);
+                            if (itemInViewIndex === -1) return null;
+                            
+                            const isSelected = selectedItemIndex === viewOffset + itemInViewIndex;
+                            return (
+                                <ScriptItemRow
+                                    key={script.command} script={script}
+                                    isSelected={isSelected}
+                                    isExpanded={bodyView === REVIEW_BODY_VIEWS.SCRIPT_OUTPUT && isSelected}
+                                />
+                            );
+                        })}
+                    </Box>
+                </>
+            )}
+            
+            {/* Files Section */}
+            <Box flexDirection="column" marginY={1}>
+                <Text bold>FILES</Text>
+                {files.map((file: FileItem) => {
+                    const itemInViewIndex = navigableItemsInView.findIndex(i => i.type === 'file' && i.id === file.id);
+                    if (itemInViewIndex === -1) return null; // Only render if visible
+
+                    const isFocused = selectedItemIndex === viewOffset + itemInViewIndex;
+                    const reviewState = fileReviewStates.get(file.id);
+                    
+                    return (
+                        <FileItemRow key={file.id} file={file} isFocused={isFocused} reviewState={reviewState || { status: 'AWAITING' }} />
+                    );
+                })}
+            </Box>
+
+            {/* Body Viewport */}
+            {bodyView !== REVIEW_BODY_VIEWS.NONE && (
+                <Box marginY={1}>
+                    {renderBody()}
+                </Box>
+            )}
+        </ScreenLayout>
+    );
+};
+
+export default ReviewScreen;
+```
+
+## File: src/stores/transaction.store.ts
+```typescript
+import { create } from 'zustand';
+import { TransactionService } from '../services/transaction.service';
+import { PersistenceService } from '../services/persistence.service';
+import { useReviewStore } from './review.store';
+import { useViewStore } from './view.store';
+import { useDashboardStore } from './dashboard.store';
+import type { Transaction, TransactionStatus } from '../types/domain.types';
+
+export type { Transaction };
+
+interface TransactionState {
+    transactions: Transaction[];
+    actions: {
+        loadTransactions: () => Promise<void>;
+        enrichRecentTransactions: () => Promise<void>;
+        updateTransactionStatus: (id: string, status: TransactionStatus) => void;
+        updateTransaction: (id: string, updates: Partial<Transaction>) => void;
+        addTransaction: (transaction: Transaction) => void;
+        clearTransactions: () => void;
+    };
 }
+
+export const useTransactionStore = create<TransactionState>((set) => ({
+    transactions: [],
+    actions: {
+        loadTransactions: async () => {
+            const transactions = await TransactionService.getAllTransactions();
+            set({ transactions });
+
+            // Process any pending transactions that haven't been applied yet
+            const pendingTransactions = transactions.filter(tx => tx.status === 'PENDING');
+            for (const tx of pendingTransactions) {
+                const hasBeenProcessed = await PersistenceService.hasBeenProcessed(tx.id);
+                if (!hasBeenProcessed) {
+                    console.log(`Auto-processing unprocessed pending transaction: ${tx.id}`);
+                    // Load and start processing in the background
+                    useReviewStore.getState().actions.load(tx.id);
+                    useReviewStore.getState().actions.startProcessing(tx.id);
+                }
+            }
+
+            // Enrich recent transactions in background for better dashboard display
+            TransactionService.enrichRecentTransactions(transactions).then(enriched => {
+                set(state => ({
+                    transactions: state.transactions.length === enriched.length ? enriched : state.transactions,
+                }));
+            }).catch(() => {
+                // Silently fail enrichment - startup was successful with placeholders
+            });
+        },
+        enrichRecentTransactions: async () => {
+            const currentState = useTransactionStore.getState();
+            TransactionService.enrichRecentTransactions(currentState.transactions).then(enriched => {
+                set({ transactions: enriched });
+            }).catch(() => {
+                // Silently fail enrichment
+            });
+        },
+        updateTransactionStatus: (id, status) => {
+            set(state => ({
+                transactions: state.transactions.map(tx =>
+                    tx.id === id ? { ...tx, status, timestamp: Date.now() } : tx,
+                ),
+            }));
+        },
+        updateTransaction: (id, updates) => {
+            set(state => ({
+                transactions: state.transactions.map(tx =>
+                    tx.id === id ? { ...tx, ...updates } : tx,
+                ),
+            }));
+        },
+        addTransaction: (transaction) => {
+            set(state => ({
+                transactions: [transaction, ...state.transactions],
+            }));
+            useDashboardStore.getState().actions.setSelectedIndex(0);
+        },
+        clearTransactions: () => set({ transactions: [] }),
+    },
+}));
+
+// --- Selectors ---
+
+/** Selects transactions by their status. */
+export const selectTransactionsByStatus = (status: TransactionStatus) => (state: TransactionState) =>
+    state.transactions.filter(tx => tx.status === status);
+
+/** Selects the transaction currently targeted by the view store. */
+export const selectSelectedTransaction = (state: TransactionState): Transaction | undefined => {
+    const { selectedTransactionId } = useViewStore.getState();
+    return state.transactions.find(t => t.id === selectedTransactionId);
+};
+```
+
+## File: index.tsx
+```typescript
+import { render } from 'ink';
+import App from './src/App';
+import { useAppStore } from './src/stores/app.store';
+import { useViewStore } from './src/stores/view.store';
+import { useDetailStore } from './src/stores/detail.store';
+import { useHistoryStore } from './src/stores/history.store';
+import { useReviewStore } from './src/stores/review.store';
+import { useTransactionStore } from './src/stores/transaction.store';
+import { useCommitStore } from './src/stores/commit.store';
+import { useNotificationStore } from './src/stores/notification.store';
+import { useConfigStore } from './src/stores/config.store';
+import { ClipboardService } from './src/services/clipboard.service';
+
+const main = async () => {
+    // Initialize stores
+    await useConfigStore.getState().actions.initializeConfig();
+    await useTransactionStore.getState().actions.loadTransactions();
+    ClipboardService.startWatcher();
+    const args = process.argv.slice(2);
+
+    if (args[0] === 'debug-screen' && args[1]) {
+        const screenName = args[1].replace(/\.tsx$/, '');
+        const { actions: appActions } = useAppStore.getState();
+
+        // Helper for debug screens that need a transaction
+        const getFirstTransactionId = (): string | undefined => {
+            const { transactions } = useTransactionStore.getState();
+            if (transactions.length === 0) {
+                process.stderr.write('No transactions found. Cannot open this debug screen.\n');
+                process.exit(1);
+            }
+            return transactions[0]?.id;
+        };
+
+        switch (screenName) {
+            case 'DashboardScreen':
+                appActions.showDashboardScreen();
+                break;
+            case 'GitCommitScreen':
+                useCommitStore.getState().actions.prepareCommitScreen();
+                appActions.showGitCommitScreen();
+                break;
+            case 'ReviewProcessingScreen': {
+                const txId = getFirstTransactionId();
+                if (txId) useReviewStore.getState().actions.startProcessing(txId);
+                break;
+            }
+            case 'ReviewScreen': {
+                process.stderr.write('Debug screen "ReviewScreen" is deprecated. Use "ReviewProcessingScreen" to see the full flow.\n');
+                const txId = getFirstTransactionId();
+                if (txId) {
+                    // This will show a review screen with a transaction loaded but not yet processed.
+                    useReviewStore.getState().actions.load(txId);
+                    appActions.showReviewScreen();
+                }
+                break;
+            }
+            case 'TransactionDetailScreen': {
+                const txId = getFirstTransactionId();
+                if (txId) {
+                    useDetailStore.getState().actions.load(txId);
+                    appActions.showTransactionDetailScreen();
+                }
+                break;
+            }
+            case 'TransactionHistoryScreen':
+                useHistoryStore.getState().actions.load();
+                appActions.showTransactionHistoryScreen();
+                break;
+            case 'InitializationScreen':
+                 appActions.showInitScreen();
+                 break;
+            case 'SplashScreen':
+                 appActions.showSplashScreen();
+                 break;
+            case 'DebugMenu':
+                appActions.showDashboardScreen();
+                useViewStore.getState().actions.setActiveOverlay('debug');
+                break;
+            case 'DebugLogScreen':
+                appActions.showDashboardScreen();
+                useViewStore.getState().actions.setActiveOverlay('log');
+                break;
+            case 'NotificationScreen':
+                appActions.showDashboardScreen();
+                useNotificationStore.getState().actions.show({
+                    type: 'success', title: 'DEBUG', message: 'This is a test notification.',
+                });
+                break;
+            case 'SettingsScreen':
+                appActions.showSettingsScreen();
+                break;
+            case 'AiProcessingScreen': {
+                process.stderr.write('Debug screen "AiProcessingScreen" requires a failed review state, which cannot be easily mocked anymore. Start with "ReviewProcessingScreen" and trigger a failure manually.\n');
+                process.exit(0);
+                break;
+            }
+            default:
+                process.stderr.write(`Unknown debug screen: ${args[1]}\n`);
+                process.exit(1);
+        }
+    }
+
+    // Check if we're running in an interactive terminal
+    if (process.stdin.isTTY && process.stdout.isTTY) {
+        // eslint-disable-next-line no-console
+        console.clear();
+        render(<App />);
+    } else {
+        process.stderr.write('Interactive terminal required. Please run in a terminal that supports raw input mode.\n');
+        process.exit(1);
+    }
+};
+
+main().catch((err) => {
+    // eslint-disable-next-line no-console
+    console.error('Unhandled error during application startup:', err);
+    process.exit(1);
+});
 ```
 
 ## File: src/services/persistence.service.ts
@@ -2421,7 +1533,7 @@ const readAllStateFiles = async (cwd: string = process.cwd()): Promise<StateFile
 
     const db = getDb(cwd);
     try {
-        const records = await db.query().from('transactions').where(r => r.status !== 'pending').all();
+        const records = await db.query().from('transactions').all();
 
         if (!records) return [];
 
@@ -2475,494 +1587,47 @@ export const PersistenceService = {
 };
 ```
 
-## File: src/services/transaction.service.ts
-```typescript
-import { PersistenceService } from './persistence.service';
-import type { Transaction, FileItem, FileChangeType, TransactionStatus } from '../types/domain.types';
-import {
-    type StateFile,
-    type FileOperation,
-    normalizeGitCommitMsg,
-    applyOperations as applyOperationsCore,
-    calculateLineChanges as calculateLineChangesCore,
-    type ParsedLLMResponse,
-} from 'relaycode-core';
-import { createHash } from 'crypto';
-import { FileSystemService } from './fs.service';
-
-function getFileChangeType(
-    op: FileOperation,
-    oldContent: string | null,
-): FileChangeType {
-    if (op.type === 'rename') return 'REN';
-    if (op.type === 'delete') return 'DEL';
-    if (oldContent === null) return 'ADD';
-    return 'MOD';
+## File: package.json
+```json
+{
+  "name": "relaycode-new",
+  "module": "index.tsx",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "bun run index.tsx",
+    "dev": "bun run --watch index.tsx",
+    "debug-screen": "bun run index.tsx debug-screen",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix"
+  },
+  "dependencies": {
+    "apply-multi-diff": "0.1.2",
+    "clipboardy": "^4.0.0",
+    "ink": "^6.3.1",
+    "ink-select-input": "^4.2.2",
+    "ink-spinner": "^5.0.0",
+    "ink-text-input": "^6.0.0",
+    "js-yaml": "^4.1.0",
+    "konro": "0.1.17",
+    "react": "^19.1.1",
+    "relaycode-core": "0.1.3",
+    "zod": "^3.23.8",
+    "zustand": "^4.5.7"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^20.19.17",
+    "@types/react": "^18.3.24",
+    "@typescript-eslint/eslint-plugin": "^8.44.0",
+    "@typescript-eslint/parser": "^8.44.0",
+    "eslint": "^9.36.0",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "typescript": "^5.9.2"
+  }
 }
-
-function mapKonroStatusToTuiStatus(konroStatus: string): TransactionStatus {
-    switch (konroStatus) {
-        case 'committed': return 'APPLIED';
-        case 'undone': return 'REJECTED';
-        default: return 'FAILED'; // Should not happen for loaded tx
-    }
-}
-
-// Lightweight version for startup - doesn't calculate diffs or line changes
-async function stateFileToTransactionLightweight(stateFile: StateFile): Promise<Transaction> {
-    const operations = stateFile.operations || [];
-    const fileItems: FileItem[] = [];
-
-    for (const op of operations) {
-        const path = op.type === 'rename' ? op.to : op.path;
-        const oldContent = null; // We don't need oldContent for the lightweight version
-
-        let diffContent: string;
-        if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
-            diffContent = op.content;
-        } else {
-            const patchStrategyText = op.type === 'write' ? op.patchStrategy : 'n/a';
-            diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${patchStrategyText ?? 'replace'}')`;
-        }
-
-        const fileItem: FileItem = {
-            id: createHash('sha1').update(path).digest('hex'),
-            path,
-            diff: diffContent,
-            linesAdded: 0, // Placeholder - calculated on demand when viewing details
-            linesRemoved: 0, // Placeholder - calculated on demand when viewing details
-            type: getFileChangeType(op, oldContent),
-            strategy: op.type === 'write' ? op.patchStrategy : undefined,
-        };
-        fileItems.push(fileItem);
-    }
-
-    return {
-        id: stateFile.uuid,
-        timestamp: new Date(stateFile.createdAt).getTime(),
-        status: mapKonroStatusToTuiStatus((stateFile as any).status),
-        hash: stateFile.uuid.substring(0, 8),
-        message: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? 'No commit message',
-        prompt: stateFile.promptSummary,
-        reasoning: Array.isArray(stateFile.reasoning) ? stateFile.reasoning.join('\n') : stateFile.reasoning,
-        files: fileItems,
-        stats: {
-            files: fileItems.length,
-            linesAdded: 0, // Placeholder - calculated on demand when viewing details
-            linesRemoved: 0, // Placeholder - calculated on demand when viewing details
-        },
-        operations: stateFile.operations,
-    };
-}
-
-// Full version with expensive calculations - used when detailed info is needed
-async function stateFileToTransaction(stateFile: StateFile): Promise<Transaction> {
-    const operations = stateFile.operations || [];
-    const snapshot = stateFile.snapshot || {};
-    const fileItems: FileItem[] = [];
-
-    const originalFiles = new Map<string, string | null>();
-    operations.forEach(op => {
-        if (op.type === 'rename') {
-            originalFiles.set(op.from, snapshot[op.from] ?? null);
-            originalFiles.set(op.to, snapshot[op.to] ?? null);
-        } else {
-            originalFiles.set(op.path, snapshot[op.path] ?? null);
-        }
-    });
-
-    const applyResult = await applyOperationsCore(operations, originalFiles);
-
-    let totalLinesAdded = 0;
-    let totalLinesRemoved = 0;
-
-    if (applyResult.success) {
-        const { newFileStates } = applyResult;
-        for (const op of operations) {
-            const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
-            const path = op.type === 'rename' ? op.to : op.path;
-            const oldContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
-
-            totalLinesAdded += stats.added;
-            totalLinesRemoved += stats.removed;
-
-            let diffContent: string;
-            if (op.type === 'write' && op.patchStrategy === 'standard-diff')
-             {
-                diffContent = op.content;
-            } else {
-                const patchStrategyText = op.type === 'write' ? op.patchStrategy : 'n/a';
-                diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${patchStrategyText ?? 'replace'}')`;
-            }
-
-            const fileItem: FileItem = {
-                id: createHash('sha1').update(path).digest('hex'),
-                path,
-                diff: diffContent,
-                linesAdded: stats.added,
-                linesRemoved: stats.removed,
-                type: getFileChangeType(op, oldContent),
-                strategy: op.type === 'write' ? op.patchStrategy : undefined,
-            };
-            fileItems.push(fileItem);
-        }
-    }
-
-    return {
-        id: stateFile.uuid,
-        timestamp: new Date(stateFile.createdAt).getTime(),
-        status: mapKonroStatusToTuiStatus((stateFile as any).status),
-        hash: stateFile.uuid.substring(0, 8),
-        message: normalizeGitCommitMsg(stateFile.gitCommitMsg) ?? 'No commit message',
-        prompt: stateFile.promptSummary,
-        reasoning: Array.isArray(stateFile.reasoning) ? stateFile.reasoning.join('\n') : stateFile.reasoning,
-        files: fileItems,
-        stats: {
-            files: fileItems.length,
-            linesAdded: totalLinesAdded,
-            linesRemoved: totalLinesRemoved,
-        },
-        operations: stateFile.operations,
-    };
-}
-
-async function createTransactionFromParsedResponse(parsedResponse: ParsedLLMResponse): Promise<Transaction> {
-    const { control, operations, reasoning } = parsedResponse;
-
-    const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
-        if (op.type === 'rename') {
-            acc.push(op.from, op.to);
-        } else {
-            acc.push(op.path);
-        }
-        return acc;
-    }, []);
-
-    const snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
-
-    const originalFiles = new Map<string, string | null>();
-    affectedFilePaths.forEach(p => originalFiles.set(p, snapshot[p] ?? null));
-
-    const applyResult = await applyOperationsCore(operations, originalFiles);
-
-    if (!applyResult.success) {
-        throw new Error(`Failed to calculate state changes in-memory: ${applyResult.error || 'Unknown error'}`);
-    }
-
-    const { newFileStates } = applyResult;
-    const fileItems: FileItem[] = [];
-    let totalLinesAdded = 0;
-    let totalLinesRemoved = 0;
-
-    for (const op of operations) {
-        const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
-        const path = op.type === 'rename' ? op.to : op.path;
-        const oldContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
-
-        totalLinesAdded += stats.added;
-        totalLinesRemoved += stats.removed;
-
-        let diffContent: string;
-        if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
-            diffContent = op.content;
-        } else {
-            const patchStrategyText = op.type === 'write' ? op.patchStrategy : 'n/a';
-            diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${patchStrategyText ?? 'replace'}')`;
-        }
-
-        const fileItem: FileItem = {
-            id: createHash('sha1').update(path).digest('hex'),
-            path,
-            diff: diffContent,
-            linesAdded: stats.added,
-            linesRemoved: stats.removed,
-            type: getFileChangeType(op, oldContent),
-            strategy: op.type === 'write' ? op.patchStrategy : undefined,
-        };
-        fileItems.push(fileItem);
-    }
-
-    return {
-        id: control.uuid,
-        timestamp: new Date().getTime(),
-        status: 'PENDING',
-        hash: control.uuid.substring(0, 8),
-        message: normalizeGitCommitMsg(control.gitCommitMsg) ?? 'No commit message',
-        prompt: control.promptSummary,
-        reasoning: Array.isArray(reasoning) ? reasoning.join('\n') : reasoning,
-        files: fileItems,
-        stats: {
-            files: fileItems.length,
-            linesAdded: totalLinesAdded,
-            linesRemoved: totalLinesRemoved,
-        },
-        operations, // Store the raw operations for the patch service
-    };
-}
-
-const getAllTransactions = async (): Promise<Transaction[]> => {
-    const stateFiles = await PersistenceService.readAllStateFiles();
-    const transactions = await Promise.all(stateFiles.map(stateFileToTransactionLightweight));
-    return transactions;
-};
-
-const getTransactionById = async (uuid: string): Promise<Transaction | null> => {
-    const stateFile = await PersistenceService.readTransactionByUuid(uuid);
-    if (!stateFile) {
-        return null;
-    }
-    return await stateFileToTransaction(stateFile); // Use full version for detailed info
-};
-
-// Calculate detailed stats for recent transactions (last 15 minutes)
-const enrichRecentTransactions = async (transactions: Transaction[]): Promise<Transaction[]> => {
-    const fifteenMinutesAgo = Date.now() - (15 * 60 * 1000);
-    const recentTransactions = transactions.filter(tx => tx.timestamp > fifteenMinutesAgo);
-
-    if (recentTransactions.length === 0) {
-        return transactions; // No recent transactions to enrich
-    }
-
-    // Process recent transactions in parallel to get detailed stats
-    const enrichedTransactions = await Promise.all(
-        recentTransactions.map(async (tx) => {
-            const stateFile = await PersistenceService.readTransactionByUuid(tx.id);
-            if (!stateFile) {
-                return tx; // Return original if state file not found
-            }
-            return await stateFileToTransaction(stateFile); // Get full details
-        }),
-    );
-
-    // Merge enriched transactions back into the original array
-    const enrichedMap = new Map(enrichedTransactions.map(tx => [tx.id, tx]));
-    return transactions.map(tx => enrichedMap.get(tx.id) || tx);
-};
-
-export const TransactionService = {
-    getAllTransactions,
-    getTransactionById,
-    enrichRecentTransactions,
-    createTransactionFromParsedResponse,
-};
-```
-
-## File: src/stores/transaction.store.ts
-```typescript
-import { create } from 'zustand';
-import { TransactionService } from '../services/transaction.service';
-import { PersistenceService } from '../services/persistence.service';
-import { useReviewStore } from './review.store';
-import { useViewStore } from './view.store';
-import { useDashboardStore } from './dashboard.store';
-import type { Transaction, TransactionStatus } from '../types/domain.types';
-
-export type { Transaction };
-
-interface TransactionState {
-    transactions: Transaction[];
-    actions: {
-        loadTransactions: () => Promise<void>;
-        enrichRecentTransactions: () => Promise<void>;
-        updateTransactionStatus: (id: string, status: TransactionStatus) => void;
-        updateTransaction: (id: string, updates: Partial<Transaction>) => void;
-        addTransaction: (transaction: Transaction) => void;
-        clearTransactions: () => void;
-    };
-}
-
-export const useTransactionStore = create<TransactionState>((set) => ({
-    transactions: [],
-    actions: {
-        loadTransactions: async () => {
-            const transactions = await TransactionService.getAllTransactions();
-            set({ transactions });
-
-            // Process any pending transactions that haven't been applied yet
-            const pendingTransactions = transactions.filter(tx => tx.status === 'PENDING');
-            for (const tx of pendingTransactions) {
-                const hasBeenProcessed = await PersistenceService.hasBeenProcessed(tx.id);
-                if (!hasBeenProcessed) {
-                    console.log(`Auto-processing unprocessed pending transaction: ${tx.id}`);
-                    // Load and start processing in the background
-                    useReviewStore.getState().actions.load(tx.id);
-                    useReviewStore.getState().actions.startProcessing(tx.id);
-                }
-            }
-
-            // Enrich recent transactions in background for better dashboard display
-            TransactionService.enrichRecentTransactions(transactions).then(enriched => {
-                set(state => ({
-                    transactions: state.transactions.length === enriched.length ? enriched : state.transactions,
-                }));
-            }).catch(() => {
-                // Silently fail enrichment - startup was successful with placeholders
-            });
-        },
-        enrichRecentTransactions: async () => {
-            const currentState = useTransactionStore.getState();
-            TransactionService.enrichRecentTransactions(currentState.transactions).then(enriched => {
-                set({ transactions: enriched });
-            }).catch(() => {
-                // Silently fail enrichment
-            });
-        },
-        updateTransactionStatus: (id, status) => {
-            set(state => ({
-                transactions: state.transactions.map(tx =>
-                    tx.id === id ? { ...tx, status, timestamp: Date.now() } : tx,
-                ),
-            }));
-        },
-        updateTransaction: (id, updates) => {
-            set(state => ({
-                transactions: state.transactions.map(tx =>
-                    tx.id === id ? { ...tx, ...updates } : tx,
-                ),
-            }));
-        },
-        addTransaction: (transaction) => {
-            set(state => ({
-                transactions: [transaction, ...state.transactions],
-            }));
-            useDashboardStore.getState().actions.setSelectedIndex(0);
-        },
-        clearTransactions: () => set({ transactions: [] }),
-    },
-}));
-
-// --- Selectors ---
-
-/** Selects transactions by their status. */
-export const selectTransactionsByStatus = (status: TransactionStatus) => (state: TransactionState) =>
-    state.transactions.filter(tx => tx.status === status);
-
-/** Selects the transaction currently targeted by the view store. */
-export const selectSelectedTransaction = (state: TransactionState): Transaction | undefined => {
-    const { selectedTransactionId } = useViewStore.getState();
-    return state.transactions.find(t => t.id === selectedTransactionId);
-};
-```
-
-## File: index.tsx
-```typescript
-import { render } from 'ink';
-import App from './src/App';
-import { useAppStore } from './src/stores/app.store';
-import { useViewStore } from './src/stores/view.store';
-import { useDetailStore } from './src/stores/detail.store';
-import { useHistoryStore } from './src/stores/history.store';
-import { useReviewStore } from './src/stores/review.store';
-import { useTransactionStore } from './src/stores/transaction.store';
-import { useCommitStore } from './src/stores/commit.store';
-import { useNotificationStore } from './src/stores/notification.store';
-import { useConfigStore } from './src/stores/config.store';
-
-const main = async () => {
-    // Initialize stores
-    await useConfigStore.getState().actions.initializeConfig();
-    await useTransactionStore.getState().actions.loadTransactions();
-    const args = process.argv.slice(2);
-
-    if (args[0] === 'debug-screen' && args[1]) {
-        const screenName = args[1].replace(/\.tsx$/, '');
-        const { actions: appActions } = useAppStore.getState();
-
-        // Helper for debug screens that need a transaction
-        const getFirstTransactionId = (): string | undefined => {
-            const { transactions } = useTransactionStore.getState();
-            if (transactions.length === 0) {
-                process.stderr.write('No transactions found. Cannot open this debug screen.\n');
-                process.exit(1);
-            }
-            return transactions[0]?.id;
-        };
-
-        switch (screenName) {
-            case 'DashboardScreen':
-                appActions.showDashboardScreen();
-                break;
-            case 'GitCommitScreen':
-                useCommitStore.getState().actions.prepareCommitScreen();
-                appActions.showGitCommitScreen();
-                break;
-            case 'ReviewProcessingScreen': {
-                const txId = getFirstTransactionId();
-                if (txId) useReviewStore.getState().actions.startProcessing(txId);
-                break;
-            }
-            case 'ReviewScreen': {
-                process.stderr.write('Debug screen "ReviewScreen" is deprecated. Use "ReviewProcessingScreen" to see the full flow.\n');
-                const txId = getFirstTransactionId();
-                if (txId) {
-                    // This will show a review screen with a transaction loaded but not yet processed.
-                    useReviewStore.getState().actions.load(txId);
-                    appActions.showReviewScreen();
-                }
-                break;
-            }
-            case 'TransactionDetailScreen': {
-                const txId = getFirstTransactionId();
-                if (txId) {
-                    useDetailStore.getState().actions.load(txId);
-                    appActions.showTransactionDetailScreen();
-                }
-                break;
-            }
-            case 'TransactionHistoryScreen':
-                useHistoryStore.getState().actions.load();
-                appActions.showTransactionHistoryScreen();
-                break;
-            case 'InitializationScreen':
-                 appActions.showInitScreen();
-                 break;
-            case 'SplashScreen':
-                 appActions.showSplashScreen();
-                 break;
-            case 'DebugMenu':
-                appActions.showDashboardScreen();
-                useViewStore.getState().actions.setActiveOverlay('debug');
-                break;
-            case 'DebugLogScreen':
-                appActions.showDashboardScreen();
-                useViewStore.getState().actions.setActiveOverlay('log');
-                break;
-            case 'NotificationScreen':
-                appActions.showDashboardScreen();
-                useNotificationStore.getState().actions.show({
-                    type: 'success', title: 'DEBUG', message: 'This is a test notification.',
-                });
-                break;
-            case 'SettingsScreen':
-                appActions.showSettingsScreen();
-                break;
-            case 'AiProcessingScreen': {
-                process.stderr.write('Debug screen "AiProcessingScreen" requires a failed review state, which cannot be easily mocked anymore. Start with "ReviewProcessingScreen" and trigger a failure manually.\n');
-                process.exit(0);
-                break;
-            }
-            default:
-                process.stderr.write(`Unknown debug screen: ${args[1]}\n`);
-                process.exit(1);
-        }
-    }
-
-    // Check if we're running in an interactive terminal
-    if (process.stdin.isTTY && process.stdout.isTTY) {
-        // eslint-disable-next-line no-console
-        console.clear();
-        render(<App />);
-    } else {
-        process.stderr.write('Interactive terminal required. Please run in a terminal that supports raw input mode.\n');
-        process.exit(1);
-    }
-};
-
-main().catch((err) => {
-    // eslint-disable-next-line no-console
-    console.error('Unhandled error during application startup:', err);
-    process.exit(1);
-});
 ```
 
 ## File: src/services/patch.service.ts
@@ -2982,16 +1647,8 @@ export async function* applyPatch(
     transaction: Transaction,
     config: Config,
 ): AsyncGenerator<ApplyUpdate, SimulationResult> {
-    const { operations = [], id: uuid, message, prompt, reasoning } = transaction; 
+    const { operations = [], id: uuid, message, prompt, reasoning } = transaction;
     const fileReviewStates = new Map<string, { status: FileReviewStatus; error?: string }>();
-
-    if (await PersistenceService.hasBeenProcessed(uuid)) {
-        yield { type: 'UPDATE_STEP', payload: { id: 'pre-command', status: 'skipped', details: `Transaction ${uuid} has already been processed.` } };
-        transaction.files?.forEach(file => {
-             fileReviewStates.set(file.id, { status: 'REJECTED', error: 'Transaction has already been processed.' });
-        });
-        return { patchStatus: 'PARTIAL_FAILURE', fileReviewStates };
-    }
 
     const affectedFilePaths = operations.reduce<string[]>((acc, op) => {
         if (op.type === 'rename') {
@@ -3161,170 +1818,6 @@ export async function* applyPatch(
 
 export const PatchService = {
     applyPatch,
-};
-```
-
-## File: package.json
-```json
-{
-  "name": "relaycode-new",
-  "module": "index.tsx",
-  "type": "module",
-  "private": true,
-  "scripts": {
-    "start": "bun run index.tsx",
-    "dev": "bun run --watch index.tsx",
-    "debug-screen": "bun run index.tsx debug-screen",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
-  },
-  "dependencies": {
-    "apply-multi-diff": "0.1.2",
-    "clipboardy": "^4.0.0",
-    "ink": "^6.3.1",
-    "ink-select-input": "^4.2.2",
-    "ink-spinner": "^5.0.0",
-    "ink-text-input": "^6.0.0",
-    "js-yaml": "^4.1.0",
-    "konro": "0.1.17",
-    "react": "^19.1.1",
-    "relaycode-core": "0.1.3",
-    "zod": "^3.23.8",
-    "zustand": "^4.5.7"
-  },
-  "devDependencies": {
-    "@types/bun": "latest",
-    "@types/js-yaml": "^4.0.9",
-    "@types/node": "^20.19.17",
-    "@types/react": "^18.3.24",
-    "@typescript-eslint/eslint-plugin": "^8.44.0",
-    "@typescript-eslint/parser": "^8.44.0",
-    "eslint": "^9.36.0",
-    "eslint-plugin-react": "^7.37.5",
-    "eslint-plugin-react-hooks": "^5.2.0",
-    "typescript": "^5.9.2"
-  }
-}
-```
-
-## File: src/services/clipboard.service.ts
-```typescript
-import { useTransactionStore } from '../stores/transaction.store';
-import { useNotificationStore } from '../stores/notification.store';
-import { useAppStore } from '../stores/app.store';
-import { useConfigStore } from '../stores/config.store';
-import { useReviewStore } from '../stores/review.store';
-import { LoggerService } from './logger.service';
-import clipboardy from 'clipboardy';
-import { getSystemPrompt } from './prompt.service';
-import { parseLLMResponse } from 'relaycode-core';
-import { TransactionService } from './transaction.service';
-import { getErrorMessage } from '../utils/errors';
-
-const copySystemPrompt = async (projectId?: string | null) => {
-    try {
-        const { config } = useConfigStore.getState();
-        if (!config) throw new Error('Configuration not loaded. Cannot generate system prompt.');
-
-        const id = projectId || config.projectId;
-        if (!id) throw new Error('Project ID not available to generate system prompt.');
-        const prompt = getSystemPrompt(id, config);
-        await clipboardy.write(prompt);
-        LoggerService.info('System prompt copied to clipboard.');
-        useNotificationStore.getState().actions.show({
-            type: 'success',
-            title: 'Clipboard Updated',
-            message: 'System prompt has been copied to your clipboard.',
-            duration: 2,
-        });
-    } catch (error) {
-        const errorMessage = getErrorMessage(error);
-        LoggerService.error(`Failed to process clipboard content: ${errorMessage}`);
-        useNotificationStore.getState().actions.show({
-            type: 'error',
-            title: 'Patch Error',
-            message: `Failed to process patch from clipboard: ${errorMessage}`,
-            duration: 5,
-        });
-    }
-};
-
-/**
- * Processes the clipboard content to find and apply a relaycode patch.
- */
-const processClipboardContent = async () => {
-    LoggerService.info('Manual paste detected. Processing clipboard content...');
-
-    try {
-        const clipboardContent = await clipboardy.read();
-        const parsedResponse = parseLLMResponse(clipboardContent);
-
-        if (!parsedResponse) {
-            LoggerService.debug('No valid patch detected in clipboard content.');
-            useNotificationStore.getState().actions.show({
-                type: 'info',
-                title: 'Clipboard Ignored',
-                message: 'Pasted content was not a valid patch.',
-                duration: 3,
-            });
-            return;
-        }
-
-        if (parsedResponse.operations.length === 0) {
-            LoggerService.warn('Parsed response has no operations to process.');
-            useNotificationStore.getState().actions.show({
-                type: 'warning',
-                title: 'Empty Patch',
-                message: 'The patch has no file operations to apply.',
-                duration: 3,
-            });
-            return;
-        }
-
-        LoggerService.debug('Valid patch detected in clipboard. Checking for duplicates.');
-
-        // Check if transaction with this UUID already exists
-        const existingTransactions = useTransactionStore.getState().transactions;
-        const existingTransaction = existingTransactions.find(tx => tx.id === parsedResponse.control.uuid);
-
-        if (existingTransaction) {
-            LoggerService.info(`Duplicate transaction detected: ${parsedResponse.control.uuid}`);
-            useNotificationStore.getState().actions.show({
-                type: 'warning',
-                title: 'Duplicate Transaction',
-                message: `This transaction already exists (${existingTransaction.id.substring(0, 8)}...). Opening existing transaction.`,
-                duration: 4,
-            });
-
-            // Open the existing transaction instead of creating a new one
-            useReviewStore.getState().actions.load(existingTransaction.id);
-            useAppStore.getState().actions.showReviewScreen();
-            return;
-        }
-
-        const newTransaction = await TransactionService.createTransactionFromParsedResponse(parsedResponse);
-
-        // Add to store so it exists for the review process
-        useTransactionStore.getState().actions.addTransaction(newTransaction);
-
-        // Immediately start the review process, which shows the processing screen
-        LoggerService.debug(`Starting apply process for new transaction ${newTransaction.id}`);
-        useReviewStore.getState().actions.startProcessing(newTransaction.id);
-    } catch (error) {
-        const errorMessage = getErrorMessage(error);
-        LoggerService.error(`Failed to process clipboard content: ${errorMessage}`);
-        useNotificationStore.getState().actions.show({
-            type: 'error',
-            title: 'Patch Error',
-            message: `Failed to process patch from clipboard: ${errorMessage}`,
-            duration: 5,
-        });
-    }
-};
-
-export const ClipboardService = {
-    processClipboardContent,
-    copySystemPrompt,
 };
 ```
 

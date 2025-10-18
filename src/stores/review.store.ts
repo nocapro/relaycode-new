@@ -140,9 +140,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     approve: async () => {
       const { selectedTransactionId } = useViewStore.getState();
       if (selectedTransactionId) {
-        await PersistenceService.commitState(selectedTransactionId);
-        useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'APPLIED');
-        useAppStore.getState().actions.showDashboardScreen();
+        get().actions.startProcessing(selectedTransactionId);
       }
     },
     rejectTransaction: async () => {
@@ -170,7 +168,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         return;
       }
 
-      const { showReviewProcessingScreen, showReviewScreen } = useAppStore.getState().actions;
+      const { showReviewProcessingScreen, showDashboardScreen } = useAppStore.getState().actions;
       const { updateApplyStep, addApplySubstep, updateApplySubstep } = get().actions;
       const { updateTransaction } = useTransactionStore.getState().actions;
 
@@ -211,10 +209,16 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         fileReviewStates: simulationResult.fileReviewStates,
         patchStatus: simulationResult.patchStatus,
       });
+
+      if (simulationResult.patchStatus === 'SUCCESS') {
+        await PersistenceService.commitState(transactionId);
+        useTransactionStore.getState().actions.updateTransactionStatus(transactionId, 'APPLIED');
+      }
+
       if (simulationResult.scriptResults) {
         updateTransaction(transactionId, { scripts: simulationResult.scriptResults });
       }
-      showReviewScreen();
+      showDashboardScreen();
     },
     tryRepairFile: (fileId) => {
       const selectedTransactionId = useViewStore.getState().selectedTransactionId;
