@@ -16,6 +16,7 @@ interface HistoryState {
     loadingPaths: Set<string>;
     filterQuery: string;
     selectedForAction: Set<string>;
+    skipReverts: boolean; // Option to skip revert transactions
     actions: {
         load: (initialState?: Partial<HistoryStateData>) => void;
         navigateDown: () => void;
@@ -28,6 +29,7 @@ interface HistoryState {
         setMode: (mode: HistoryViewMode) => void;
         setFilterQuery: (query: string) => void;
         applyFilter: () => void;
+        toggleSkipReverts: () => void;
         prepareDebugState: (stateName: 'l1-drill-content' | 'l2-drill-reasoning' | 'l2-drill-diff' | 'filter' | 'copy' | 'bulk') => void;
     };
 }
@@ -39,6 +41,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
     loadingPaths: new Set(),
     filterQuery: '',
     selectedForAction: new Set(),
+    skipReverts: true, // Skip revert transactions by default
     actions: {
         load: (initialState) => {
             const { transactions } = useTransactionStore.getState();
@@ -158,6 +161,10 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         setFilterQuery: (query) => set({ filterQuery: query }),
         applyFilter: () => {
             set({ mode: HISTORY_VIEW_MODES.LIST });
+        },
+        toggleSkipReverts: () => {
+            const { skipReverts } = get();
+            set({ skipReverts: !skipReverts });
         },
         prepareDebugState: (stateName) => {
             const { actions } = get();

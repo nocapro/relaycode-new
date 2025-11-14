@@ -12,7 +12,6 @@ import { DASHBOARD_STATUS } from '../constants/dashboard.constants';
 import { useViewport } from './useViewport';
 import { useListNavigator } from './useListNavigator';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
 
 export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfig }) => {
     const {
@@ -137,16 +136,68 @@ export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfi
     const transactionsToConfirm = status === DASHBOARD_STATUS.CONFIRM_APPROVE ? pendingTransactions : [];
 
     const contextInfo = useMemo(() => {
-        try {
+        const getShortCwd = (): string => {
             const cwd = process.cwd();
             const parentDir = path.basename(path.dirname(cwd));
             const currentDir = path.basename(cwd);
-            const shortCwd = `.../${parentDir}/${currentDir}`;
-            const gitBranch = execSync('git rev-parse --abbrev-ref HEAD').toString().trim();
-            return `[${shortCwd} @ ${gitBranch}]`;
-        } catch {
-            return '[Context unavailable]'; // Handle cases where not in a git repo, etc.
+            return `.../${parentDir}/${currentDir}`;
+        };
+
+        const shortCwd = getShortCwd();
+
+        // Enhanced Git information display
+        let gitInfo = '';
+        try {
+            const fs = require('fs');
+            const path = require('path');
+            const gitDir = path.join(process.cwd(), '.git');
+
+            if (fs.existsSync(gitDir)) {
+                // Synchronous Git status check for performance
+                const { execSync } = require('child_process');
+
+                try {
+                    // Get current branch
+                    const branch = execSync('git rev-parse --abbrev-ref HEAD', {
+                        encoding: 'utf8',
+                        stdio: 'pipe'
+                    }).trim();
+
+                    // Get repository status
+                    const status = execSync('git status --porcelain', {
+                        encoding: 'utf8',
+                        stdio: 'pipe'
+                    });
+
+                    // Determine status indicators
+                    let statusIndicator = '';
+                    if (status.trim()) {
+                        const lines = status.split('\n').filter(line => line.trim());
+                        const hasUntracked = lines.some(line => line.startsWith('??'));
+                        const hasModified = lines.some(line =>
+                            line.startsWith('M') || line.startsWith('A') || line.startsWith('D') || line.startsWith('R')
+                        );
+
+                        if (hasUntracked && hasModified) {
+                            statusIndicator = ' ⚠️';
+                        } else if (hasUntracked) {
+                            statusIndicator = ' ❓';
+                        } else if (hasModified) {
+                            statusIndicator = ' ✏️';
+                        }
+                    }
+
+                    gitInfo = ` · ${branch}${statusIndicator}`;
+                } catch (gitError) {
+                    // Fallback to simple Git indicator if commands fail
+                    gitInfo = ' · GIT';
+                }
+            }
+        } catch (error) {
+            // Ignore errors and fall back to simple cwd display
         }
+
+        return `[${shortCwd}${gitInfo}]`;
     }, []);
 
     return {

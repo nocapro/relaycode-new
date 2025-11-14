@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import path from 'path';
+import * as path from 'path';
 import { LoggerService } from './logger.service';
 
 type ExecutionResult = {

@@ -1,4 +1,5 @@
 import type { Transaction } from '../types/domain.types';
+import { TransactionService } from '../services/transaction.service';
 
 export const moveIndex = (
     currentIndex: number,
@@ -32,9 +33,19 @@ export const getParentPath = (path: string): string | null => path.includes('/')
 export const getVisibleItemPaths = (
     transactions: Transaction[],
     expandedIds: Set<string>,
+    skipReverts: boolean = true,
 ): string[] => {
     const paths: string[] = [];
     for (const tx of transactions) {
+        // Skip revert transactions if filtering is enabled
+        if (skipReverts) {
+            // We need to check if this is a revert transaction by loading the state file
+            // For performance, we'll check the reasoning field directly
+            if (tx.reasoning.includes('Reverting transaction')) {
+                continue;
+            }
+        }
+
         paths.push(tx.id);
         if (expandedIds.has(tx.id)) {
             paths.push(`${tx.id}/message`);

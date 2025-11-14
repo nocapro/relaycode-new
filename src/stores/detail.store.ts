@@ -1,8 +1,11 @@
 import { create } from 'zustand';
 import { useTransactionStore } from './transaction.store';
 import { useViewStore } from './view.store';
+import { useNotificationStore } from '../stores/notification.store';
 import { NAVIGATOR_SECTIONS, DETAIL_BODY_VIEWS } from '../constants/detail.constants';
 import { findNextPath, findPrevPath, getParentPath } from './navigation.utils';
+import { TransactionService } from '../services/transaction.service';
+import { formatUserError } from '../utils/errors';
 
 type ObjectValues<T> = T[keyof T];
 
@@ -130,8 +133,36 @@ export const useDetailStore = create<DetailState>((set, get) => ({
         confirmRevert: () => {
             const { selectedTransactionId } = useViewStore.getState();
             if (!selectedTransactionId) return;
-            // TransactionService.revertTransaction(selectedTransactionId); // TODO: Implement revert logic
-            useTransactionStore.getState().actions.updateTransactionStatus(selectedTransactionId, 'REVERTED');
+
+            // Use the real revert logic
+            const revertPromise = TransactionService.revertTransaction(selectedTransactionId);
+            revertPromise.then(result => {
+                if (result.success) {
+                    useNotificationStore.getState().actions.show({
+                        type: 'success',
+                        title: 'Transaction Reverted',
+                        message: `Transaction ${selectedTransactionId.substring(0, 8)} has been successfully reverted.`,
+                        duration: 5,
+                    });
+                    // Refresh transaction data to reflect the changes
+                    useTransactionStore.getState().actions.loadAllTransactions();
+                } else {
+                    useNotificationStore.getState().actions.show({
+                        type: 'error',
+                        title: 'Revert Failed',
+                        message: `Failed to revert transaction: ${formatUserError(result.error)}`,
+                        duration: 8,
+                    });
+                }
+            }).catch(error => {
+                useNotificationStore.getState().actions.show({
+                    type: 'error',
+                    title: 'Revert Failed',
+                    message: `An unexpected error occurred: ${formatUserError(error)}`,
+                    duration: 8,
+                });
+            });
+
             set({ bodyView: DETAIL_BODY_VIEWS.NONE });
         },
     },
