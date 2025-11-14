@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { CommitService } from '../services/commit.service';
 import { useTransactionStore, selectTransactionsByStatus } from './transaction.store';
 import { useNotificationStore } from './notification.store';
+import { GitError, getGitErrorMessage } from '../utils/errors';
 
 interface CommitState {
     finalCommitMessage: string;
@@ -33,11 +34,22 @@ export const useCommitStore = create<CommitState>((set) => ({
             } catch (e) {
                 const errorMessage = (e as Error).message;
                 set({ isCommitting: false, commitError: errorMessage });
-                useNotificationStore.getState().actions.show({
-                    type: 'error',
-                    title: 'Commit Failed',
-                    message: errorMessage,
-                });
+
+                // Use enhanced Git error handling if it's a GitError
+                if (e instanceof GitError) {
+                    const gitErrorInfo = getGitErrorMessage(e);
+                    useNotificationStore.getState().actions.show({
+                        type: gitErrorInfo.type,
+                        title: gitErrorInfo.title,
+                        message: gitErrorInfo.message,
+                    });
+                } else {
+                    useNotificationStore.getState().actions.show({
+                        type: 'error',
+                        title: 'Commit Failed',
+                        message: errorMessage,
+                    });
+                }
             }
         },
         resetCommitState: () => {

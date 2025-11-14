@@ -204,6 +204,20 @@ const getRevertedTransactionUuid = (state: StateFile): string | null => {
     return null;
 };
 
+const writeCommittedTransaction = async (stateFile: StateFile, cwd: string = process.cwd()): Promise<void> => {
+    if (!stateFile.uuid || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(stateFile.uuid)) {
+        LoggerService.error(`Fatal: Invalid UUID provided for writeCommittedTransaction: ${stateFile.uuid}`);
+        throw new Error(`Invalid UUID: ${stateFile.uuid}`);
+    }
+
+    const db = getDb(cwd);
+    const data = {
+        ...fromStateFile(stateFile),
+        status: 'committed'
+    };
+    await db.insert('transactions', data as any);
+};
+
 const updateStateFileStatus = async (uuid: string, status: string, cwd: string = process.cwd()): Promise<void> => {
     const db = getDb(cwd);
     const updated = await db.update('transactions').set({ status }).where({ uuid });
@@ -224,4 +238,5 @@ export const PersistenceService = {
     isRevertTransaction,
     getRevertedTransactionUuid,
     updateStateFileStatus,
+    writeCommittedTransaction,
 };

@@ -10,6 +10,8 @@ import {
 } from 'relaycode-core';
 import { createHash } from 'crypto';
 import { FileSystemService } from './fs.service';
+import { v4 as uuidv4 } from 'uuid';
+import { TransactionError, FileSystemError, PersistenceError, formatUserError } from '../utils/errors';
 
 function getFileChangeType(
     op: FileOperation,
@@ -28,6 +30,62 @@ function mapKonroStatusToTuiStatus(konroStatus: string): TransactionStatus {
         case 'pending': return 'PENDING';
         default: return 'FAILED'; // Should not happen for loaded tx, but good fallback
     }
+}
+
+// Utility functions for revert operations
+function isRevertTransaction(stateFile: StateFile): boolean {
+    return stateFile.reasoning.some(r => r.startsWith('Reverting transaction'));
+}
+
+function getRevertedTransactionUuid(stateFile: StateFile): string | null {
+    for (const r of stateFile.reasoning) {
+        const match = r.match(/^Reverting transaction ([\w-]+)\./);
+        if (match && match[1]) {
+            return match[1];
+        }
+    }
+    return null;
+}
+
+// Generate inverse operations to revert a transaction back to its snapshot state
+function generateInverseOperations(stateFile: StateFile): FileOperation[] {
+    const inverse_operations: FileOperation[] = [];
+
+    // Get a set of all file paths that existed *after* the transaction.
+    const finalPaths = new Set<string>(Object.keys(stateFile.snapshot));
+
+    // Track paths that are affected by operations
+    for (const op of stateFile.operations) {
+        if (op.type === 'rename') {
+            finalPaths.delete(op.from);
+            finalPaths.add(op.to);
+        } else if (op.type === 'write' && !finalPaths.has(op.path)) {
+            finalPaths.add(op.path); // A new file was created
+        } else if (op.type === 'delete') {
+            finalPaths.delete(op.path);
+        }
+    }
+
+    // Any path that exists now but didn't in the snapshot (or was null) must be deleted.
+    for (const finalPath of finalPaths) {
+        if (!stateFile.snapshot.hasOwnProperty(finalPath) || stateFile.snapshot[finalPath] === null) {
+            inverse_operations.push({ type: 'delete', path: finalPath });
+        }
+    }
+
+    // Any path that was in the snapshot must be restored to its original content.
+    for (const [snapshotPath, content] of Object.entries(stateFile.snapshot)) {
+        if (content !== null) {
+            inverse_operations.push({ type: 'write', path: snapshotPath, content, patchStrategy: 'replace' });
+        }
+    }
+
+    return inverse_operations;
+}
+
+// Check if a transaction can be reverted
+function canRevertTransaction(stateFile: StateFile): boolean {
+    return stateFile.operations.length > 0 && !isRevertTransaction(stateFile);
 }
 
 // Lightweight version for startup - doesn't calculate diffs or line changes
@@ -261,9 +319,223 @@ const enrichRecentTransactions = async (transactions: Transaction[]): Promise<Tr
     return transactions.map(tx => enrichedMap.get(tx.id) || tx);
 };
 
+// Revert a transaction by creating a new transaction with inverse operations
+const revertTransaction = async (transactionId: string): Promise<{ success: boolean; revertTransactionId?: string; error?: string }> => {
+    try {
+        // Validate input
+        if (!transactionId || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(transactionId)) {
+            throw new TransactionError(
+                `Invalid transaction ID format: ${transactionId}`,
+                'revertTransaction',
+                transactionId
+            );
+        }
+
+        // Load the transaction to revert
+        const stateFile = await PersistenceService.readTransactionByUuid(transactionId);
+        if (!stateFile) {
+            throw new TransactionError(
+                `Transaction ${transactionId} not found`,
+                'revertTransaction',
+                transactionId
+            );
+        }
+
+        // Check if transaction can be reverted
+        if (!canRevertTransaction(stateFile)) {
+            throw new TransactionError(
+                `Transaction ${transactionId} cannot be reverted (already reverted or is a revert transaction)`,
+                'revertTransaction',
+                transactionId
+            );
+        }
+
+        // Generate inverse operations to restore the snapshot state
+        const inverseOperations = generateInverseOperations(stateFile);
+        if (inverseOperations.length === 0) {
+            throw new TransactionError(
+                `No operations to revert for transaction ${transactionId}`,
+                'revertTransaction',
+                transactionId
+            );
+        }
+
+        // Create a new transaction to perform the revert
+        const newUuid = uuidv4();
+        const reasoning = [
+            `Reverting transaction ${stateFile.uuid}.`,
+            `Reasoning from original transaction: ${Array.isArray(stateFile.reasoning) ? stateFile.reasoning.join(' ') : stateFile.reasoning}`
+        ];
+
+        const parsedResponse: ParsedLLMResponse = {
+            control: {
+                projectId: stateFile.projectId,
+                uuid: newUuid,
+            },
+            operations: inverseOperations,
+            reasoning,
+        };
+
+        // Create the revert transaction
+        const revertTransaction: Transaction;
+        try {
+            revertTransaction = await createTransactionFromParsedResponse(parsedResponse);
+        } catch (error) {
+            throw new TransactionError(
+                `Failed to create revert transaction: ${formatUserError(error)}`,
+                'createTransactionFromParsedResponse',
+                newUuid,
+                error instanceof Error ? error : undefined
+            );
+        }
+
+        // Apply the revert operations to the filesystem
+        const affectedFilePaths = inverseOperations.reduce<string[]>((acc, op) => {
+            if (op.type === 'rename') {
+                acc.push(op.from, op.to);
+            } else {
+                acc.push(op.path);
+            }
+            return acc;
+        }, []);
+
+        let snapshot: FileSnapshot;
+        let originalFiles: Map<string, string | null>;
+        try {
+            snapshot = await FileSystemService.createSnapshot(affectedFilePaths);
+            originalFiles = new Map<string, string | null>();
+            affectedFilePaths.forEach(p => originalFiles.set(p, snapshot[p] ?? null));
+        } catch (error) {
+            throw new FileSystemError(
+                `Failed to create file snapshot: ${formatUserError(error)}`,
+                'createSnapshot',
+                undefined,
+                error instanceof Error ? error : undefined
+            );
+        }
+
+        let applyResult: any;
+        try {
+            applyResult = await applyOperationsCore(inverseOperations, originalFiles);
+        } catch (error) {
+            throw new TransactionError(
+                `Failed to apply revert operations in-memory: ${formatUserError(error)}`,
+                'applyOperationsCore',
+                newUuid,
+                error instanceof Error ? error : undefined
+            );
+        }
+
+        if (!applyResult.success) {
+            throw new TransactionError(
+                `Failed to apply revert operations: ${applyResult.error || 'Unknown error'}`,
+                'applyOperationsCore',
+                newUuid
+            );
+        }
+
+        // Apply changes to filesystem
+        const { newFileStates } = applyResult;
+        try {
+            for (const [path, content] of newFileStates) {
+                if (content === null) {
+                    await FileSystemService.deleteFile(path);
+                } else {
+                    await FileSystemService.writeFile(path, content);
+                }
+            }
+        } catch (error) {
+            // Attempt to rollback file changes
+            try {
+                await FileSystemService.restoreSnapshot(snapshot);
+            } catch (rollbackError) {
+                console.error('CRITICAL: Failed to rollback file changes:', formatUserError(rollbackError));
+            }
+            throw new FileSystemError(
+                `Failed to apply file changes: ${formatUserError(error)}`,
+                'applyFileSystemChanges',
+                undefined,
+                error instanceof Error ? error : undefined
+            );
+        }
+
+        // Save the revert transaction to persistence as a committed transaction
+        const revertStateFile: StateFile = {
+            uuid: newUuid,
+            projectId: stateFile.projectId,
+            createdAt: new Date().toISOString(),
+            gitCommitMsg: revertTransaction.message,
+            promptSummary: revertTransaction.prompt,
+            reasoning: Array.isArray(revertTransaction.reasoning) ? revertTransaction.reasoning.split('\n') : [revertTransaction.reasoning],
+            operations: inverseOperations,
+            snapshot: stateFile.snapshot, // Use original snapshot
+            approved: true, // Revert transactions are automatically approved
+            linesAdded: revertTransaction.stats.linesAdded,
+            linesRemoved: revertTransaction.stats.linesRemoved,
+            linesDifference: revertTransaction.stats.linesAdded - revertTransaction.stats.linesRemoved,
+        };
+
+        try {
+            await PersistenceService.writeCommittedTransaction(revertStateFile);
+        } catch (error) {
+            throw new PersistenceError(
+                `Failed to save revert transaction: ${formatUserError(error)}`,
+                'writeCommittedTransaction',
+                newUuid,
+                error instanceof Error ? error : undefined
+            );
+        }
+
+        // Update the original transaction status to REVERTED
+        try {
+            await PersistenceService.updateStateFileStatus(transactionId, 'REVERTED');
+        } catch (error) {
+            // Log error but don't fail the operation - the revert itself succeeded
+            console.warn(`Warning: Failed to update original transaction status: ${formatUserError(error)}`);
+        }
+
+        return { success: true, revertTransactionId: newUuid };
+    } catch (error) {
+        const userMessage = formatUserError(error);
+
+        // Log the full error for debugging
+        console.error(`Transaction revert failed:`, error);
+
+        return { success: false, error: userMessage };
+    }
+};
+
+// Get all revertable transactions (exclude reverts and already reverted transactions)
+const getRevertableTransactions = async (): Promise<Transaction[]> => {
+    const allTransactions = await getAllTransactions();
+    const revertableTransactions = allTransactions.filter(tx => {
+        // Skip transactions that are already reverted
+        if (tx.status === 'REVERTED') return false;
+
+        // Skip transactions that are reverts themselves
+        // We need to check the underlying state file for this
+        return true; // We'll do a more thorough check when we load the state file
+    });
+
+    // Load full state files to check for revert transactions
+    const nonRevertTransactions: Transaction[] = [];
+    for (const tx of revertableTransactions) {
+        const stateFile = await PersistenceService.readTransactionByUuid(tx.id);
+        if (stateFile && !isRevertTransaction(stateFile)) {
+            nonRevertTransactions.push(tx);
+        }
+    }
+
+    return nonRevertTransactions;
+};
+
 export const TransactionService = {
     getAllTransactions,
     getTransactionById,
     enrichRecentTransactions,
     createTransactionFromParsedResponse,
+    revertTransaction,
+    getRevertableTransactions,
+    isRevertTransaction,
+    getRevertedTransactionUuid,
 };

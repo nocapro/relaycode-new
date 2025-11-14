@@ -8,6 +8,11 @@ import { PatchService } from '../services/patch.service';
 import { PersistenceService } from '../services/persistence.service';
 import { useConfigStore } from './config.store';
 import { ReviewService } from '../services/review.service';
+import { CommitService } from '../services/commit.service';
+import { GitService } from '../services/git.service';
+import { GitError, formatUserError, getGitErrorMessage } from '../utils/errors';
+import { LoggerService } from '../services/logger.service';
+import { useNotificationStore } from './notification.store';
 import { INITIAL_APPLY_STEPS, PATCH_STATUS, REVIEW_BODY_VIEWS, BULK_INSTRUCT_OPTIONS, BULK_REPAIR_OPTIONS, INITIAL_AI_PROCESSING_STEPS } from '../constants/review.constants';
 import type { FileReviewStatus, ScriptResult } from '../types/domain.types';
 
@@ -213,6 +218,50 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       if (simulationResult.patchStatus === 'SUCCESS') {
         await PersistenceService.commitState(transactionId);
         useTransactionStore.getState().actions.updateTransactionStatus(transactionId, 'APPLIED');
+
+        // Check if auto-commit is enabled and commit the transaction
+        const config = useConfigStore.getState().config;
+        if (config?.git?.autoCommit) {
+          try {
+            const gitValidation = await GitService.validateGitRepository();
+            if (!gitValidation.isValid) {
+              LoggerService.warn(`Auto-commit skipped: Git repository validation failed. Issues: ${gitValidation.issues.join(', ')}`);
+              useNotificationStore.getState().actions.show({
+                type: 'warning',
+                title: 'Auto-commit Skipped',
+                message: `Git repository issues: ${gitValidation.issues.join(', ')}`,
+              });
+            } else {
+              LoggerService.info('Auto-commit enabled, committing transaction...');
+              const transaction = useTransactionStore.getState().transactions.find(t => t.id === transactionId);
+              if (transaction) {
+                await CommitService.commit([transaction]);
+                useNotificationStore.getState().actions.show({
+                  type: 'success',
+                  title: 'Auto-commit Successful',
+                  message: 'Transaction automatically committed to Git.',
+                });
+              }
+            }
+          } catch (error) {
+            LoggerService.error(`Auto-commit failed: ${formatUserError(error)}`);
+            // Use enhanced Git error handling if it's a GitError
+            if (error instanceof GitError) {
+              const gitErrorInfo = getGitErrorMessage(error);
+              useNotificationStore.getState().actions.show({
+                type: gitErrorInfo.type,
+                title: gitErrorInfo.title,
+                message: gitErrorInfo.message,
+              });
+            } else {
+              useNotificationStore.getState().actions.show({
+                type: 'error',
+                title: 'Auto-commit Failed',
+                message: `Auto-commit failed: ${formatUserError(error)}`,
+              });
+            }
+          }
+        }
       }
 
       if (simulationResult.scriptResults) {
