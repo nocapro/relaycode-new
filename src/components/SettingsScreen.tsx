@@ -47,7 +47,7 @@ const SettingsScreen = () => {
                         <Box flexDirection="column" paddingLeft={4} marginTop={1}>
                             {filteredProviders.map((p, index) => (
                                 <Text key={p.value} color={providerSelectionIndex === index ? 'cyan' : undefined}>
-                                    {p.label}
+                                    {providerSelectionIndex === index ? '▶ ' : '  '}{p.label}
                                 </Text>
                             ))}
                         </Box>
@@ -87,7 +87,7 @@ const SettingsScreen = () => {
                         <Box flexDirection="column" paddingLeft={4} marginTop={1}>
                             {filteredModels.map((m, index) => (
                                 <Text key={m} color={modelSelectionIndex === index ? 'cyan' : undefined}>
-                                    {m}
+                                    {modelSelectionIndex === index ? '▶ ' : '  '}{m}
                                 </Text>
                             ))}
                         </Box>

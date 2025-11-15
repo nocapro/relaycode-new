@@ -56,7 +56,7 @@ export class GitService {
 
     try {
       // Get current branch
-      result.branch = await this.getCurrentBranch(cwd);
+      result.branch = await GitService.getCurrentBranch(cwd);
 
       // Get git status
       const statusResult = await ShellService.executeShellCommand('git status --porcelain', cwd);
@@ -66,7 +66,7 @@ export class GitService {
         const lines = statusOutput.split('\n').filter(line => line.trim());
 
         result.hasUncommitted = lines.some(line =>
-          line.startsWith('M') || line.startsWith('A') || line.startsWith('D') || line.startsWith('R')
+          line.startsWith('M') || line.startsWith('A') || line.startsWith('D') || line.startsWith('R'),
         );
         result.hasUntracked = lines.some(line => line.startsWith('??'));
 
@@ -268,7 +268,7 @@ export class GitService {
           'executeGitCommand',
           command,
           undefined,
-          result.exitCode
+          result.exitCode,
         );
 
         return {
@@ -284,7 +284,7 @@ export class GitService {
         `Git command execution failed: ${formatUserError(error)}`,
         'executeGitCommand',
         command,
-        error instanceof Error ? error : undefined
+        error instanceof Error ? error : undefined,
       );
 
       return {

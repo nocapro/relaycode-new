@@ -3,7 +3,7 @@ export const getErrorMessage = (error: unknown): string => {
   return String(error);
 };
 
-export const isEnoentError = (error: unknown): error is NodeJS.ErrnoException => {
+export const isEnoentError = (error: unknown): error is Error & { code: string } => {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 };
 
@@ -15,7 +15,7 @@ export class TransactionError extends Error {
     message: string,
     public readonly operation: string,
     public readonly transactionId?: string,
-    public readonly originalError?: Error
+    public readonly originalError?: Error,
   ) {
     super(message);
     this.name = 'TransactionError';
@@ -30,7 +30,7 @@ export class FileSystemError extends Error {
     message: string,
     public readonly operation: string,
     public readonly filePath?: string,
-    public readonly originalError?: Error
+    public readonly originalError?: Error,
   ) {
     super(message);
     this.name = 'FileSystemError';
@@ -45,7 +45,7 @@ export class PersistenceError extends Error {
     message: string,
     public readonly operation: string,
     public readonly uuid?: string,
-    public readonly originalError?: Error
+    public readonly originalError?: Error,
   ) {
     super(message);
     this.name = 'PersistenceError';
@@ -82,7 +82,7 @@ export class GitError extends Error {
     public readonly operation: string,
     public readonly command: string,
     public readonly originalError?: Error,
-    public readonly exitCode?: number
+    public readonly exitCode?: number,
   ) {
     super(message);
     this.name = 'GitError';
@@ -110,14 +110,14 @@ export const getGitErrorMessage = (error: GitError): { title: string; message: s
       return {
         title: 'Not a Git Repository',
         message: 'This directory is not a Git repository. Please initialize Git or navigate to a Git repository before performing Git operations.',
-        type: 'error'
+        type: 'error',
       };
     }
     if (error.message.includes('fatal')) {
       return {
         title: 'Git Fatal Error',
         message: `Git encountered a fatal error: ${error.message}`,
-        type: 'error'
+        type: 'error',
       };
     }
   }
@@ -126,7 +126,7 @@ export const getGitErrorMessage = (error: GitError): { title: string; message: s
     return {
       title: 'Git Access Denied',
       message: 'Git operation failed due to permission issues. Please check your Git configuration and repository permissions.',
-      type: 'error'
+      type: 'error',
     };
   }
 
@@ -135,21 +135,21 @@ export const getGitErrorMessage = (error: GitError): { title: string; message: s
       return {
         title: 'Nothing to Commit',
         message: 'There are no changes to commit. Make sure you have modified files that need to be committed.',
-        type: 'info'
+        type: 'info',
       };
     }
     if (error.message.includes('clean working tree')) {
       return {
         title: 'Working Tree Clean',
         message: 'The working directory is clean. No changes to commit.',
-        type: 'info'
+        type: 'info',
       };
     }
     if (error.message.includes('conflict') || error.message.includes('CONFLICT')) {
       return {
         title: 'Merge Conflict',
         message: 'There are merge conflicts that need to be resolved before committing. Please resolve conflicts and try again.',
-        type: 'warning'
+        type: 'warning',
       };
     }
   }
@@ -158,7 +158,7 @@ export const getGitErrorMessage = (error: GitError): { title: string; message: s
     return {
       title: 'Git Usage Error',
       message: `Git command usage error: ${error.message}`,
-      type: 'error'
+      type: 'error',
     };
   }
 
@@ -167,7 +167,7 @@ export const getGitErrorMessage = (error: GitError): { title: string; message: s
     return {
       title: 'Git Configuration Required',
       message: 'Git is not properly configured. Please set your Git username and email using: git config --global user.name "Your Name" and git config --global user.email "your.email@example.com"',
-      type: 'warning'
+      type: 'warning',
     };
   }
 
@@ -176,7 +176,7 @@ export const getGitErrorMessage = (error: GitError): { title: string; message: s
     return {
       title: 'Detached HEAD State',
       message: 'You are in a detached HEAD state. Consider creating a branch before committing.',
-      type: 'warning'
+      type: 'warning',
     };
   }
 
@@ -184,7 +184,7 @@ export const getGitErrorMessage = (error: GitError): { title: string; message: s
     return {
       title: 'Unmerged Files',
       message: 'There are unmerged files in your working directory. Please resolve merge conflicts before committing.',
-      type: 'warning'
+      type: 'warning',
     };
   }
 
@@ -193,7 +193,7 @@ export const getGitErrorMessage = (error: GitError): { title: string; message: s
     return {
       title: 'Network Error',
       message: 'Unable to access remote repository. Please check your internet connection and repository URL.',
-      type: 'error'
+      type: 'error',
     };
   }
 
@@ -201,7 +201,7 @@ export const getGitErrorMessage = (error: GitError): { title: string; message: s
   return {
     title: `${operation} Failed`,
     message: `Git command failed: ${error.message}${command ? ` [Command: ${command}]` : ''}${exitCode !== undefined ? ` (Exit code: ${exitCode})` : ''}`,
-    type: 'error'
+    type: 'error',
   };
 };
 

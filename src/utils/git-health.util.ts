@@ -52,7 +52,7 @@ export class GitHealthMonitor {
         hasUntracked: health.hasUntracked || false,
         aheadCount: health.aheadCount,
         behindCount: health.behindCount,
-        lastCheck: now
+        lastCheck: now,
       };
 
       // Add additional warnings based on repository state
@@ -81,7 +81,7 @@ export class GitHealthMonitor {
         isClean: false,
         hasUncommitted: false,
         hasUntracked: false,
-        lastCheck: now
+        lastCheck: now,
       };
     }
   }

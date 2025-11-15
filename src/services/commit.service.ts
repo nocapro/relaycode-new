@@ -45,7 +45,7 @@ const commit = async (transactionsToCommit: Transaction[], forceFailure?: boolea
             throw new GitError(
                 'Not in a Git repository. Please initialize Git or navigate to a Git repository.',
                 'gitRepositoryCheck',
-                'git rev-parse --is-inside-work-tree'
+                'git rev-parse --is-inside-work-tree',
             );
         }
     } catch (error) {
@@ -53,7 +53,7 @@ const commit = async (transactionsToCommit: Transaction[], forceFailure?: boolea
             `Git repository validation failed: ${formatUserError(error)}`,
             'gitRepositoryCheck',
             'git rev-parse --is-inside-work-tree',
-            error instanceof Error ? error : undefined
+            error instanceof Error ? error : undefined,
         );
     }
 
@@ -71,7 +71,7 @@ const commit = async (transactionsToCommit: Transaction[], forceFailure?: boolea
         throw new GitError(
             'Mock git error: commit failed due to pre-commit hook failure.',
             'mockFailure',
-            'git commit'
+            'git commit',
         );
     }
 
@@ -90,7 +90,7 @@ const commit = async (transactionsToCommit: Transaction[], forceFailure?: boolea
                 'gitAdd',
                 'git add .',
                 undefined,
-                addResult.exitCode
+                addResult.exitCode,
             );
         }
 
@@ -113,7 +113,7 @@ const commit = async (transactionsToCommit: Transaction[], forceFailure?: boolea
                 'gitCommit',
                 commitCommand,
                 undefined,
-                commitResult.exitCode
+                commitResult.exitCode,
             );
         }
 
@@ -139,7 +139,7 @@ const commit = async (transactionsToCommit: Transaction[], forceFailure?: boolea
             `Unexpected error during Git operations: ${formatUserError(error)}`,
             'gitOperations',
             'git add . && git commit',
-            error instanceof Error ? error : undefined
+            error instanceof Error ? error : undefined,
         );
     }
 };

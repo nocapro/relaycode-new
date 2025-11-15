@@ -3,6 +3,7 @@ import type { Transaction, FileItem, FileChangeType, TransactionStatus } from '.
 import {
     type StateFile,
     type FileOperation,
+    type FileSnapshot,
     normalizeGitCommitMsg,
     applyOperations as applyOperationsCore,
     calculateLineChanges as calculateLineChangesCore,
@@ -12,6 +13,132 @@ import { createHash } from 'crypto';
 import { FileSystemService } from './fs.service';
 import { v4 as uuidv4 } from 'uuid';
 import { TransactionError, FileSystemError, PersistenceError, formatUserError } from '../utils/errors';
+
+// Helper function to generate unified diff manually
+function generateUnifiedDiff(original: string, modified: string, filePath: string): string {
+    const originalLines = original.split('\n');
+    const modifiedLines = modified.split('\n');
+
+    // Simple diff generation - find first and last differences
+    let firstDiff = -1;
+    let lastDiff = -1;
+
+    // Find first difference
+    const maxLines = Math.max(originalLines.length, modifiedLines.length);
+    for (let i = 0; i < maxLines; i++) {
+        const origLine = originalLines[i] || '';
+        const modLine = modifiedLines[i] || '';
+
+        if (origLine !== modLine) {
+            firstDiff = i;
+            break;
+        }
+    }
+
+    // If no differences found, return empty diff
+    if (firstDiff === -1) {
+        return `--- a/${filePath}\n+++ b/${filePath}\n@@ -${originalLines.length},${originalLines.length} +${modifiedLines.length},${modifiedLines.length} @@\n`;
+    }
+
+    // Find last difference
+    for (let i = maxLines - 1; i >= 0; i--) {
+        const origLine = originalLines[i] || '';
+        const modLine = modifiedLines[i] || '';
+
+        if (origLine !== modLine) {
+            lastDiff = i;
+            break;
+        }
+    }
+
+    // Create context around the changes
+    const context = 3;
+    const start = Math.max(0, firstDiff - context);
+    const end = Math.min(maxLines - 1, lastDiff + context);
+
+    // Generate the diff header
+    const origStart = start + 1;
+    const origLen = end - start + 1;
+    const modStart = start + 1;
+    const modLen = end - start + 1;
+
+    let diff = `--- a/${filePath}\n+++ b/${filePath}\n@@ -${origStart},${origLen} +${modStart},${modLen} @@\n`;
+
+    // Add the diff content
+    for (let i = start; i <= end; i++) {
+        const origLine = i < originalLines.length ? originalLines[i] : '';
+        const modLine = i < modifiedLines.length ? modifiedLines[i] : '';
+
+        if (i < originalLines.length && i < modifiedLines.length && origLine === modLine) {
+            diff += ` ${origLine}\n`;
+        } else {
+            if (i < originalLines.length) {
+                diff += `-${origLine}\n`;
+            }
+            if (i < modifiedLines.length) {
+                diff += `+${modLine}\n`;
+            }
+        }
+    }
+
+    return diff;
+}
+
+// Helper function to generate real diffs for different patch strategies
+function generateDiffForOperation(
+    op: FileOperation,
+    originalContent: string | null,
+    newContent: string | null,
+): string {
+    if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
+        // For standard-diff strategy, use the operation content directly
+        return op.content;
+    }
+
+    if (op.type === 'write' && op.patchStrategy === 'search-replace') {
+        // For search-replace strategy, generate a simple diff
+        if (originalContent !== null && newContent !== null) {
+            // Generate a simple unified diff manually
+            return generateUnifiedDiff(originalContent, newContent, op.path);
+        }
+        // Fallback to showing the replacement content
+        return `--- a/${op.path}\n+++ b/${op.path}\n@@ -1 +1 @@\n(Search-replace operation: content replaced)`;
+    }
+
+    if (op.type === 'write' && op.patchStrategy === 'replace') {
+        // For replace strategy, show the full file content as a diff
+        if (newContent !== null) {
+            const lines = newContent.split('\n');
+            let diff = `--- a/${op.path}\n+++ b/${op.path}\n@@ -0,0 +1,${lines.length} @@\n`;
+            lines.forEach(line => {
+                diff += `+${line}\n`;
+            });
+            return diff;
+        }
+        return `--- a/${op.path}\n+++ b/${op.path}\n(Replace operation: file content replaced)`;
+    }
+
+    if (op.type === 'delete') {
+        // For delete operations, show the deleted content
+        if (originalContent !== null) {
+            const lines = originalContent.split('\n');
+            let diff = `--- a/${op.path}\n+++ b/${op.path}\n@@ -1,${lines.length} +0,0 @@\n`;
+            lines.forEach(line => {
+                diff += `-${line}\n`;
+            });
+            return diff;
+        }
+        return `--- a/${op.path}\n+++ b/${op.path}\n(Delete operation)`;
+    }
+
+    if (op.type === 'rename') {
+        // For rename operations, indicate the rename
+        return `--- a/${op.from}\n+++ b/${op.to}\n(Rename operation: ${op.from} → ${op.to})`;
+    }
+
+    // Fallback for unknown operations
+    return `--- a/${op.path || ''}\n+++ b/${op.path || ''}\n(Operation type: ${op.type})`;
+}
 
 function getFileChangeType(
     op: FileOperation,
@@ -67,7 +194,7 @@ function generateInverseOperations(stateFile: StateFile): FileOperation[] {
     }
 
     // Any path that exists now but didn't in the snapshot (or was null) must be deleted.
-    for (const finalPath of finalPaths) {
+    for (const finalPath of Array.from(finalPaths)) {
         if (!stateFile.snapshot.hasOwnProperty(finalPath) || stateFile.snapshot[finalPath] === null) {
             inverse_operations.push({ type: 'delete', path: finalPath });
         }
@@ -88,33 +215,60 @@ function canRevertTransaction(stateFile: StateFile): boolean {
     return stateFile.operations.length > 0 && !isRevertTransaction(stateFile);
 }
 
-// Lightweight version for startup - doesn't calculate diffs or line changes
+// Lightweight version for startup - calculates real line statistics efficiently
 async function stateFileToTransactionLightweight(stateFile: StateFile): Promise<Transaction> {
     const operations = stateFile.operations || [];
+    const snapshot = stateFile.snapshot || {};
     const fileItems: FileItem[] = [];
 
-    for (const op of operations) {
-        const path = op.type === 'rename' ? op.to : op.path;
-        const oldContent = null; // We don't need oldContent for the lightweight version
-
-        let diffContent: string;
-        if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
-            diffContent = op.content;
+    // Build original files map for line calculation
+    const originalFiles = new Map<string, string | null>();
+    operations.forEach(op => {
+        if (op.type === 'rename') {
+            originalFiles.set(op.from, snapshot[op.from] ?? null);
+            originalFiles.set(op.to, snapshot[op.to] ?? null);
         } else {
-            const patchStrategyText = op.type === 'write' ? op.patchStrategy : 'n/a';
-            diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${patchStrategyText ?? 'replace'}')`;
+            originalFiles.set(op.path, snapshot[op.path] ?? null);
         }
+    });
 
-        const fileItem: FileItem = {
-            id: createHash('sha1').update(path).digest('hex'),
-            path,
-            diff: diffContent,
-            linesAdded: 0, // Placeholder - calculated on demand when viewing details
-            linesRemoved: 0, // Placeholder - calculated on demand when viewing details
-            type: getFileChangeType(op, oldContent),
-            strategy: op.type === 'write' ? op.patchStrategy : undefined,
-        };
-        fileItems.push(fileItem);
+    // Apply operations to get new states for line calculation
+    const applyResult = await applyOperationsCore(operations, originalFiles);
+
+    let totalLinesAdded = 0;
+    let totalLinesRemoved = 0;
+
+    if (applyResult.success) {
+        const { newFileStates } = applyResult;
+        for (const op of operations) {
+            const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
+            const path = op.type === 'rename' ? op.to : op.path;
+            const originalContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
+            const newContent = newFileStates.get(path) ?? null;
+
+            totalLinesAdded += stats.added;
+            totalLinesRemoved += stats.removed;
+
+            // For lightweight version, we'll use a simplified diff generation
+            let diffContent: string;
+            if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
+                diffContent = op.content;
+            } else {
+                // Generate a basic diff for display purposes
+                diffContent = generateDiffForOperation(op, originalContent, newContent);
+            }
+
+            const fileItem: FileItem = {
+                id: createHash('sha1').update(path).digest('hex'),
+                path,
+                diff: diffContent,
+                linesAdded: stats.added,
+                linesRemoved: stats.removed,
+                type: getFileChangeType(op, originalContent),
+                strategy: op.type === 'write' ? op.patchStrategy : undefined,
+            };
+            fileItems.push(fileItem);
+        }
     }
 
     return {
@@ -128,8 +282,8 @@ async function stateFileToTransactionLightweight(stateFile: StateFile): Promise<
         files: fileItems,
         stats: {
             files: fileItems.length,
-            linesAdded: 0, // Placeholder - calculated on demand when viewing details
-            linesRemoved: 0, // Placeholder - calculated on demand when viewing details
+            linesAdded: totalLinesAdded,
+            linesRemoved: totalLinesRemoved,
         },
         operations: stateFile.operations,
     };
@@ -161,18 +315,20 @@ async function stateFileToTransaction(stateFile: StateFile): Promise<Transaction
         for (const op of operations) {
             const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
             const path = op.type === 'rename' ? op.to : op.path;
-            const oldContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
+            const originalContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
 
             totalLinesAdded += stats.added;
             totalLinesRemoved += stats.removed;
 
+            // Get the new content from the applied result for diff generation
+            const newContent = newFileStates.get(path) ?? null;
+
             let diffContent: string;
-            if (op.type === 'write' && op.patchStrategy === 'standard-diff')
-             {
+            if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
                 diffContent = op.content;
             } else {
-                const patchStrategyText = op.type === 'write' ? op.patchStrategy : 'n/a';
-                diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${patchStrategyText ?? 'replace'}')`;
+                // Generate real diff using the helper function
+                diffContent = generateDiffForOperation(op, originalContent, newContent);
             }
 
             const fileItem: FileItem = {
@@ -181,7 +337,7 @@ async function stateFileToTransaction(stateFile: StateFile): Promise<Transaction
                 diff: diffContent,
                 linesAdded: stats.added,
                 linesRemoved: stats.removed,
-                type: getFileChangeType(op, oldContent),
+                type: getFileChangeType(op, originalContent),
                 strategy: op.type === 'write' ? op.patchStrategy : undefined,
             };
             fileItems.push(fileItem);
@@ -226,7 +382,8 @@ async function createTransactionFromParsedResponse(parsedResponse: ParsedLLMResp
     const applyResult = await applyOperationsCore(operations, originalFiles);
 
     if (!applyResult.success) {
-        throw new Error(`Failed to calculate state changes in-memory: ${applyResult.error || 'Unknown error'}`);
+        const errorMessage = 'error' in applyResult ? applyResult.error : 'Unknown error';
+        throw new Error(`Failed to calculate state changes in-memory: ${errorMessage}`);
     }
 
     const { newFileStates } = applyResult;
@@ -237,7 +394,8 @@ async function createTransactionFromParsedResponse(parsedResponse: ParsedLLMResp
     for (const op of operations) {
         const stats = calculateLineChangesCore(op, originalFiles, newFileStates);
         const path = op.type === 'rename' ? op.to : op.path;
-        const oldContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
+        const originalContent = originalFiles.get(op.type === 'rename' ? op.from : op.path) ?? null;
+        const newContent = newFileStates.get(path) ?? null;
 
         totalLinesAdded += stats.added;
         totalLinesRemoved += stats.removed;
@@ -246,8 +404,8 @@ async function createTransactionFromParsedResponse(parsedResponse: ParsedLLMResp
         if (op.type === 'write' && op.patchStrategy === 'standard-diff') {
             diffContent = op.content;
         } else {
-            const patchStrategyText = op.type === 'write' ? op.patchStrategy : 'n/a';
-            diffContent = `--- a/${path}\n+++ b/${path}\n(Diff generation for history view is not yet implemented for '${op.type}' with strategy '${patchStrategyText ?? 'replace'}')`;
+            // Generate real diff for new transactions
+            diffContent = generateDiffForOperation(op, originalContent, newContent);
         }
 
         const fileItem: FileItem = {
@@ -256,7 +414,7 @@ async function createTransactionFromParsedResponse(parsedResponse: ParsedLLMResp
             diff: diffContent,
             linesAdded: stats.added,
             linesRemoved: stats.removed,
-            type: getFileChangeType(op, oldContent),
+            type: getFileChangeType(op, originalContent),
             strategy: op.type === 'write' ? op.patchStrategy : undefined,
         };
         fileItems.push(fileItem);
@@ -327,7 +485,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
             throw new TransactionError(
                 `Invalid transaction ID format: ${transactionId}`,
                 'revertTransaction',
-                transactionId
+                transactionId,
             );
         }
 
@@ -337,7 +495,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
             throw new TransactionError(
                 `Transaction ${transactionId} not found`,
                 'revertTransaction',
-                transactionId
+                transactionId,
             );
         }
 
@@ -346,7 +504,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
             throw new TransactionError(
                 `Transaction ${transactionId} cannot be reverted (already reverted or is a revert transaction)`,
                 'revertTransaction',
-                transactionId
+                transactionId,
             );
         }
 
@@ -356,7 +514,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
             throw new TransactionError(
                 `No operations to revert for transaction ${transactionId}`,
                 'revertTransaction',
-                transactionId
+                transactionId,
             );
         }
 
@@ -364,7 +522,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
         const newUuid = uuidv4();
         const reasoning = [
             `Reverting transaction ${stateFile.uuid}.`,
-            `Reasoning from original transaction: ${Array.isArray(stateFile.reasoning) ? stateFile.reasoning.join(' ') : stateFile.reasoning}`
+            `Reasoning from original transaction: ${Array.isArray(stateFile.reasoning) ? stateFile.reasoning.join(' ') : stateFile.reasoning}`,
         ];
 
         const parsedResponse: ParsedLLMResponse = {
@@ -377,7 +535,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
         };
 
         // Create the revert transaction
-        const revertTransaction: Transaction;
+        let revertTransaction: Transaction;
         try {
             revertTransaction = await createTransactionFromParsedResponse(parsedResponse);
         } catch (error) {
@@ -385,7 +543,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
                 `Failed to create revert transaction: ${formatUserError(error)}`,
                 'createTransactionFromParsedResponse',
                 newUuid,
-                error instanceof Error ? error : undefined
+                error instanceof Error ? error : undefined,
             );
         }
 
@@ -410,7 +568,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
                 `Failed to create file snapshot: ${formatUserError(error)}`,
                 'createSnapshot',
                 undefined,
-                error instanceof Error ? error : undefined
+                error instanceof Error ? error : undefined,
             );
         }
 
@@ -422,15 +580,16 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
                 `Failed to apply revert operations in-memory: ${formatUserError(error)}`,
                 'applyOperationsCore',
                 newUuid,
-                error instanceof Error ? error : undefined
+                error instanceof Error ? error : undefined,
             );
         }
 
         if (!applyResult.success) {
+            const errorMessage = 'error' in applyResult ? applyResult.error : 'Unknown error';
             throw new TransactionError(
-                `Failed to apply revert operations: ${applyResult.error || 'Unknown error'}`,
+                `Failed to apply revert operations: ${errorMessage}`,
                 'applyOperationsCore',
-                newUuid
+                newUuid,
             );
         }
 
@@ -441,7 +600,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
                 if (content === null) {
                     await FileSystemService.deleteFile(path);
                 } else {
-                    await FileSystemService.writeFile(path, content);
+                    await FileSystemService.writeFileContent(path, content);
                 }
             }
         } catch (error) {
@@ -455,7 +614,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
                 `Failed to apply file changes: ${formatUserError(error)}`,
                 'applyFileSystemChanges',
                 undefined,
-                error instanceof Error ? error : undefined
+                error instanceof Error ? error : undefined,
             );
         }
 
@@ -482,7 +641,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
                 `Failed to save revert transaction: ${formatUserError(error)}`,
                 'writeCommittedTransaction',
                 newUuid,
-                error instanceof Error ? error : undefined
+                error instanceof Error ? error : undefined,
             );
         }
 
@@ -499,7 +658,7 @@ const revertTransaction = async (transactionId: string): Promise<{ success: bool
         const userMessage = formatUserError(error);
 
         // Log the full error for debugging
-        console.error(`Transaction revert failed:`, error);
+        console.error('Transaction revert failed:', error);
 
         return { success: false, error: userMessage };
     }

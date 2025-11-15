@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useInput } from 'ink';
 import { useDashboardStore } from '../stores/dashboard.store';
 import { useAppStore } from '../stores/app.store';
@@ -7,11 +7,13 @@ import { useTransactionStore } from '../stores/transaction.store';
 import { useReviewStore } from '../stores/review.store';
 import { useDetailStore } from '../stores/detail.store';
 import { useHistoryStore } from '../stores/history.store';
+import { GitService } from '../services/git.service';
+import { LoggerService } from '../services/logger.service';
 import type { LayoutConfig } from './useLayout';
 import { DASHBOARD_STATUS } from '../constants/dashboard.constants';
 import { useViewport } from './useViewport';
 import { useListNavigator } from './useListNavigator';
-import path from 'node:path';
+import * as path from 'path';
 
 export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfig }) => {
     const {
@@ -21,6 +23,23 @@ export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfi
     } = useDashboardStore();
     const allTransactions = useTransactionStore(s => s.transactions);
 
+    // Git status state
+    const [gitInfo, setGitInfo] = useState<string>('');
+    const [gitStatus, setGitStatus] = useState<{
+        isGitRepo: boolean;
+        branch: string | null;
+        isClean: boolean;
+        hasUncommitted: boolean;
+        hasUntracked: boolean;
+    }>({
+        isGitRepo: false,
+        branch: null,
+        isClean: true,
+        hasUncommitted: false,
+        hasUntracked: false,
+    });
+    const [gitError, setGitError] = useState<string | null>(null);
+
     // Filter transactions to show only those from the last 15 minutes
     const transactions = useMemo(() => {
         const fifteenMinutesAgo = Date.now() - (15 * 60 * 1000);
@@ -28,6 +47,78 @@ export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfi
     }, [allTransactions]);
     const [newTransactionIds, setNewTransactionIds] = useState(new Set<string>());
     const prevTransactionIds = useRef(new Set(transactions.map(t => t.id)));
+
+    // Async function to fetch Git repository information
+    const fetchGitInfo = useCallback(async () => {
+        try {
+            setGitError(null);
+
+            // Check if this is a Git repository
+            const isGitRepo = await GitService.isGitRepository();
+            if (!isGitRepo) {
+                setGitStatus({
+                    isGitRepo: false,
+                    branch: null,
+                    isClean: true,
+                    hasUncommitted: false,
+                    hasUntracked: false,
+                });
+                setGitInfo('');
+                return;
+            }
+
+            // Get current branch
+            const branch = await GitService.getCurrentBranch();
+
+            // Get Git status
+            const status = await GitService.getGitStatus();
+
+            const newGitStatus = {
+                isGitRepo: true,
+                branch,
+                isClean: status.isClean,
+                hasUncommitted: status.hasUncommitted,
+                hasUntracked: status.hasUntracked,
+            };
+
+            setGitStatus(newGitStatus);
+
+            // Generate status indicator
+            let statusIndicator = '';
+            if (!status.isClean) {
+                if (status.hasUntracked && status.hasUncommitted) {
+                    statusIndicator = ' ⚠️';
+                } else if (status.hasUntracked) {
+                    statusIndicator = ' ❓';
+                } else if (status.hasUncommitted) {
+                    statusIndicator = ' ✏️';
+                }
+            }
+
+            setGitInfo(branch ? ` · ${branch}${statusIndicator}` : ' · GIT');
+
+        } catch (error) {
+            LoggerService.error(`Failed to fetch Git information: ${error}`);
+            setGitError(String(error));
+            setGitStatus({
+                isGitRepo: false,
+                branch: null,
+                isClean: true,
+                hasUncommitted: false,
+                hasUntracked: false,
+            });
+            setGitInfo(' · GIT');
+        }
+    }, []);
+
+    // Initialize Git info on mount and refresh periodically
+    useEffect(() => {
+        fetchGitInfo();
+
+        // Refresh Git status every 10 seconds
+        const interval = setInterval(fetchGitInfo, 10000);
+        return () => clearInterval(interval);
+    }, [fetchGitInfo]);
 
     const pendingTransactions = useMemo(() =>
         transactions.filter(tx => tx.status === 'PENDING'), [transactions]);
@@ -135,6 +226,7 @@ export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfi
 
     const transactionsToConfirm = status === DASHBOARD_STATUS.CONFIRM_APPROVE ? pendingTransactions : [];
 
+    // Generate context info with async Git information
     const contextInfo = useMemo(() => {
         const getShortCwd = (): string => {
             const cwd = process.cwd();
@@ -144,61 +236,8 @@ export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfi
         };
 
         const shortCwd = getShortCwd();
-
-        // Enhanced Git information display
-        let gitInfo = '';
-        try {
-            const fs = require('fs');
-            const path = require('path');
-            const gitDir = path.join(process.cwd(), '.git');
-
-            if (fs.existsSync(gitDir)) {
-                // Synchronous Git status check for performance
-                const { execSync } = require('child_process');
-
-                try {
-                    // Get current branch
-                    const branch = execSync('git rev-parse --abbrev-ref HEAD', {
-                        encoding: 'utf8',
-                        stdio: 'pipe'
-                    }).trim();
-
-                    // Get repository status
-                    const status = execSync('git status --porcelain', {
-                        encoding: 'utf8',
-                        stdio: 'pipe'
-                    });
-
-                    // Determine status indicators
-                    let statusIndicator = '';
-                    if (status.trim()) {
-                        const lines = status.split('\n').filter(line => line.trim());
-                        const hasUntracked = lines.some(line => line.startsWith('??'));
-                        const hasModified = lines.some(line =>
-                            line.startsWith('M') || line.startsWith('A') || line.startsWith('D') || line.startsWith('R')
-                        );
-
-                        if (hasUntracked && hasModified) {
-                            statusIndicator = ' ⚠️';
-                        } else if (hasUntracked) {
-                            statusIndicator = ' ❓';
-                        } else if (hasModified) {
-                            statusIndicator = ' ✏️';
-                        }
-                    }
-
-                    gitInfo = ` · ${branch}${statusIndicator}`;
-                } catch (gitError) {
-                    // Fallback to simple Git indicator if commands fail
-                    gitInfo = ' · GIT';
-                }
-            }
-        } catch (error) {
-            // Ignore errors and fall back to simple cwd display
-        }
-
         return `[${shortCwd}${gitInfo}]`;
-    }, []);
+    }, [gitInfo]);
 
     return {
         status,
@@ -214,5 +253,8 @@ export const useDashboardScreen = ({ layoutConfig }: { layoutConfig: LayoutConfi
         viewportHeight,
         transactionsToConfirm,
         contextInfo,
+        gitStatus,
+        gitError,
+        refreshGitStatus: fetchGitInfo,
     };
 };

@@ -9,10 +9,10 @@ export const AI_PROVIDERS: { value: AiProvider; label: string }[] = [
 ];
 
 export const SETTINGS_FOOTER_ACTIONS: readonly ActionItem[] = [
-    { key: '↑↓', label: 'Nav Options' },
-    { key: 'Enter', label: 'Select' },
+    { key: '↑↓', label: 'Navigate' },
+    { key: 'Enter', label: 'Select/Submit' },
     { key: 'Tab', label: 'Next Field' },
-    { key: 'Esc', label: 'Close & Save' },
+    { key: 'Esc', label: 'Save & Close' },
 ] as const;
 
 export const AI_MODELS: readonly string[] = [

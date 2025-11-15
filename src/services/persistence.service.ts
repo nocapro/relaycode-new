@@ -1,7 +1,7 @@
 import { konro } from 'konro';
 import type { FileOperation, FileSnapshot, StateFile } from 'relaycode-core';
 import { normalizeGitCommitMsg } from 'relaycode-core';
-import path from 'path';
+import * as path from 'path';
 import { promises as fs } from 'fs';
 import type { OnDemandDbContext } from 'konro';
 import { LoggerService } from './logger.service';
@@ -213,7 +213,7 @@ const writeCommittedTransaction = async (stateFile: StateFile, cwd: string = pro
     const db = getDb(cwd);
     const data = {
         ...fromStateFile(stateFile),
-        status: 'committed'
+        status: 'committed',
     };
     await db.insert('transactions', data as any);
 };

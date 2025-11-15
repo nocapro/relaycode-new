@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import path from 'path';
+import * as path from 'path';
 import { promises as fs } from 'fs';
 import type { Config } from '../types/config.types';
 import { ConfigSchema } from '../types/config.types';
@@ -8,8 +8,8 @@ import { LoggerService } from './logger.service';
 const CONFIG_FILE_NAMES = ['relay.config.json', '.relayrc.json', 'relay.json'];
 const CONFIG_FILE_NAME_JSON = 'relay.config.json';
 
-const isEnoentError = (error: unknown): error is NodeJS.ErrnoException => {
-  return (error as NodeJS.ErrnoException).code === 'ENOENT';
+const isEnoentError = (error: unknown): error is Error & { code: string } => {
+  return (error as Error & { code: string }).code === 'ENOENT';
 };
 
 export const findConfigPath = async (cwd: string = process.cwd()): Promise<string | null> => {

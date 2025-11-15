@@ -118,7 +118,7 @@ describe('Transaction Revert Integration', () => {
             createdAt: new Date().toISOString(),
             gitCommitMsg: 'Test revert',
             promptSummary: 'Reverting transaction',
-            reasoning: ['Reverting transaction ' + uuidv4() + '.'],
+            reasoning: [`Reverting transaction ${uuidv4()}.`],
             operations: [],
             snapshot: {},
             approved: true,

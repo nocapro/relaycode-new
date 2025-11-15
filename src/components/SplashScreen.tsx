@@ -1,6 +1,6 @@
-import { Box, Text } from "ink";
-import Separator from "./Separator";
-import { useSplashScreen } from "../hooks/useSplashScreen";
+import { Box, Text } from 'ink';
+import Separator from './Separator';
+import { useSplashScreen } from '../hooks/useSplashScreen';
 
 const SplashScreen = () => {
   const {
@@ -18,7 +18,7 @@ const SplashScreen = () => {
       ░▀░▀░▀▀▀░▀▀▀░▀░▀░░▀░░▀▀▀░▀▀▀░▀▀░░▀▀▀
     `;
 
-  const logoLines = logo.split("\n");
+  const logoLines = logo.split('\n');
 
   return (
     <Box
@@ -29,8 +29,8 @@ const SplashScreen = () => {
     >
       <Box flexDirection="column">
         <Text bold color="black" backgroundColor="yellow">
-          {" "}
-          ▲ relaycode{" "}
+          {' '}
+          ▲ relaycode{' '}
         </Text>
         <Separator />
         <Box flexDirection="column">
@@ -49,11 +49,11 @@ const SplashScreen = () => {
             );
           })}
         </Box>
-        {visibleSections.has("tagline") && (
+        {visibleSections.has('tagline') && (
           <Box flexDirection="column" alignItems="center">
             <Text italic>A zero-friction, AI-native patch engine.</Text>
             <Text italic color="gray">
-              Built by Arman and contributors ·{" "}
+              Built by Arman and contributors ·{' '}
               <Text underline color="blue">
                 https://relay.noca.pro
               </Text>
@@ -61,7 +61,7 @@ const SplashScreen = () => {
           </Box>
         )}
 
-        {visibleSections.has("version") && (
+        {visibleSections.has('version') && (
           <Box
             flexDirection="row"
             justifyContent="space-around"
@@ -87,11 +87,11 @@ const SplashScreen = () => {
           </Box>
         )}
 
-        {visibleSections.has("updateCheck") && (
+        {visibleSections.has('updateCheck') && (
           <Box marginTop={1}>
-            {updateState === "checking" && <Text>{updateMessage}</Text>}
-            {updateState === "success" && <Text>{updateMessage}</Text>}
-            {updateState === "failed" && (
+            {updateState === 'checking' && <Text>{updateMessage}</Text>}
+            {updateState === 'success' && <Text>{updateMessage}</Text>}
+            {updateState === 'failed' && (
               <Box flexDirection="column" alignItems="center">
                 <Text color="red">{updateMessage}</Text>
                 <Text>
@@ -102,16 +102,16 @@ const SplashScreen = () => {
           </Box>
         )}
 
-        {visibleSections.has("promo") && (
+        {visibleSections.has('promo') && (
           <>
             <Box marginTop={1}>
               <Separator />
             </Box>
             <Text>
-              If you love this workflow, check out{" "}
+              If you love this workflow, check out{' '}
               <Text underline color="blue">
                 https://www.noca.pro
-              </Text>{" "}
+              </Text>{' '}
               for the full
             </Text>
             <Text>
@@ -126,19 +126,19 @@ const SplashScreen = () => {
           </>
         )}
 
-        {visibleSections.has("links") && (
+        {visibleSections.has('links') && (
           <>
             <Separator />
             <Text>
-              Follow{" "}
+              Follow{' '}
               <Text color="cyan" bold>
                 (X)
-              </Text>{" "}
-              · Join{" "}
+              </Text>{' '}
+              · Join{' '}
               <Text color="cyan" bold>
                 (D)
               </Text>
-              iscord · Star on{" "}
+              iscord · Star on{' '}
               <Text color="cyan" bold>
                 (G)
               </Text>
@@ -157,9 +157,9 @@ const SplashScreen = () => {
         )}
         <Text>
           <Text color="gray">
-            {animationComplete ? "Loading... " : "Loading..."}
+            {animationComplete ? 'Loading... ' : 'Loading...'}
           </Text>
-          {animationComplete && updateState !== "failed" && (
+          {animationComplete && updateState !== 'failed' && (
             <Text color="yellow">{countdown}</Text>
           )}
           <Text color="gray"> (Press any key to skip)</Text>

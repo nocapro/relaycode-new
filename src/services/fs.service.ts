@@ -1,5 +1,5 @@
 import { promises as fs } from 'fs';
-import path from 'path';
+import * as path from 'path';
 import type { FileOperation, FileSnapshot } from 'relaycode-core';
 import { getErrorMessage, isEnoentError } from '../utils/errors';
 
@@ -37,7 +37,7 @@ const deleteFile = async (filePath: string, cwd: string = process.cwd()): Promis
   try {
     await fs.unlink(path.resolve(cwd, filePath));
   } catch (error: unknown) {
-    if (error instanceof Error && 'code' in error && ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR')) {
+    if (error instanceof Error && 'code' in error && ((error as Error & { code: string }).code === 'ENOENT' || (error as Error & { code: string }).code === 'ENOTDIR')) {
       // File already deleted or is a directory, which is fine for an unlink operation.
       return;
     }
@@ -51,7 +51,7 @@ const safeRename = async (fromPath: string, toPath:string): Promise<void> => {
     try {
         await fs.rename(fromPath, toPath);
     } catch (error: unknown) {
-        if (error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'EXDEV') {
+        if (error instanceof Error && 'code' in error && (error as Error & { code: string }).code === 'EXDEV') {
             await fs.copyFile(fromPath, toPath);
             await fs.unlink(fromPath);
         } else {
@@ -91,7 +91,7 @@ const removeEmptyParentDirectories = async (dirPath: string, rootDir: string): P
     }
   } catch (error: unknown) {
     if (!(error instanceof Error && 'code' in error &&
-        ((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ENOTDIR'))) {
+        ((error as Error & { code: string }).code === 'ENOENT' || (error as Error & { code: string }).code === 'ENOTDIR'))) {
       // eslint-disable-next-line no-console
       console.warn(`Failed to clean up directory ${dirPath}:`, getErrorMessage(error));
     }
@@ -165,10 +165,10 @@ const applyFileSystemChanges = async (
 
   // Apply writes and deletes, which can be done in parallel.
   const fsPromises: { path: string; promise: Promise<void> }[] = [];
-  const allPaths = new Set([...originalFiles.keys(), ...newFileStates.keys()]);
+  const allPaths = new Set([...Array.from(originalFiles.keys()), ...Array.from(newFileStates.keys())]);
   const renamedFromPaths = new Set(renameOps.map(op => op.from));
 
-  for (const path of allPaths) {
+  for (const path of Array.from(allPaths)) {
     if (renamedFromPaths.has(path)) continue; // This path was a source of a rename, it's already handled.
 
     const oldContent = originalFiles.get(path);

@@ -168,7 +168,12 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       const { config } = useConfigStore.getState();
       if (!config) {
         // This should not happen if init logic is correct, but as a safeguard:
-        // TODO: use notification store to show error
+        useNotificationStore.getState().actions.show({
+          type: 'error',
+          title: 'Configuration Error',
+          message: 'Application configuration could not be loaded. Please restart the application.',
+          duration: 5,
+        });
         get().actions.updateApplyStep('pre-command', 'failed', 'Configuration not loaded.');
         return;
       }
@@ -283,7 +288,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       ReviewService.tryRepairFile(file, error);
       get().actions.updateFileReviewStatus(file.id, 'AWAITING');
     },
-    tryInstruct: (fileId) => {
+    tryInstruct: async (fileId) => {
       const selectedTransactionId = useViewStore.getState().selectedTransactionId;
       const { fileReviewStates } = get();
       if (!selectedTransactionId) return;
@@ -294,8 +299,13 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       const { status } = fileReviewStates.get(file.id) || {};
       if (status !== 'REJECTED') return;
 
-      ReviewService.tryInstructFile(file, tx);
-      get().actions.updateFileReviewStatus(file.id, 'AWAITING', undefined, 'Instruction prompt copied!');
+      try {
+        await ReviewService.tryInstructFile(file, tx);
+        get().actions.updateFileReviewStatus(file.id, 'AWAITING', undefined, 'Instruction prompt copied!');
+      } catch (error) {
+        LoggerService.error(`Failed to instruct file ${file.path}: ${error}`);
+        get().actions.updateFileReviewStatus(file.id, 'REJECTED', `Instruction failed: ${error}`);
+      }
     },
     showBulkInstruct: () => get().actions.setBodyView('bulk_instruct'),
     cancelProcessing: () => set({ isCancelling: true }),
@@ -357,8 +367,18 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
       switch (option) {
         case 1:
-          ReviewService.generateBulkInstructPrompt(rejectedFiles, tx);
-          set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+          try {
+            await ReviewService.generateBulkInstructPrompt(rejectedFiles, tx);
+            set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+          } catch (error) {
+            LoggerService.error(`Failed to generate bulk instruct prompt: ${error}`);
+            useNotificationStore.getState().actions.show({
+              type: 'error',
+              title: 'Bulk Instruction Error',
+              message: `Failed to generate bulk instruction prompt: ${error}`,
+            });
+            set({ bodyView: REVIEW_BODY_VIEWS.NONE });
+          }
           break;
         case 2:
           get().actions.setBodyView('confirm_handoff');

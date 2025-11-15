@@ -46,7 +46,7 @@ export const useSettingsScreen = () => {
 
     // Filter models based on input
     useEffect(() => {
-        if (activeField === 'model' && localModel) {
+        if (activeField === 'model') {
             const lowerCaseModel = localModel.toLowerCase();
             const filtered = AI_MODELS.filter(m => m.toLowerCase().includes(lowerCaseModel));
             setFilteredModels(filtered);
@@ -57,11 +57,24 @@ export const useSettingsScreen = () => {
     }, [localModel, activeField]);
 
     const saveAndExit = () => {
-        // On save, determine the provider 'value' from the input 'label'
+        // Validate required fields
         const matchedProvider = AI_PROVIDERS.find((p) => p.label.toLowerCase() === providerInput.toLowerCase());
-        settingsActions.setProvider(matchedProvider?.value || providerValue);
+        const finalProvider = matchedProvider?.value || providerValue;
+
+        if (!localApiKey.trim()) {
+            // For demo purposes, allow empty API key, but show a warning
+            console.warn('Warning: No API key provided');
+        }
+
+        if (!localModel.trim()) {
+            console.warn('Warning: No model specified');
+        }
+
+        // Save settings
+        settingsActions.setProvider(finalProvider);
         settingsActions.setApiKey(localApiKey);
         settingsActions.setModel(localModel);
+
         showDashboardScreen();
     };
 
@@ -80,6 +93,30 @@ export const useSettingsScreen = () => {
             return;
         }
 
+        if (key.return) {
+            // Submit current field and move to next
+            if (activeField === 'provider') {
+                if (filteredProviders.length > 0) {
+                    const selectedProvider = filteredProviders[providerSelectionIndex];
+                    if (selectedProvider) {
+                        setProviderInput(selectedProvider.label);
+                        setProviderValue(selectedProvider.value);
+                    }
+                }
+                setActiveField('apiKey');
+            } else if (activeField === 'apiKey') {
+                setActiveField('model');
+            } else if (activeField === 'model') {
+                if (filteredModels.length > 0) {
+                    if (filteredModels[modelSelectionIndex]) {
+                        setLocalModel(filteredModels[modelSelectionIndex]!);
+                    }
+                }
+                setActiveField('provider');
+            }
+            return;
+        }
+
         if (activeField === 'provider') {
             if (filteredProviders.length > 0) {
                 if (key.upArrow) {
@@ -89,14 +126,6 @@ export const useSettingsScreen = () => {
                     setProviderSelectionIndex((prev) => (prev < filteredProviders.length - 1 ? prev + 1 : 0));
                 }
             }
-            if (key.return) {
-                const selectedProvider = filteredProviders[providerSelectionIndex];
-                if (selectedProvider) {
-                    setProviderInput(selectedProvider.label);
-                    setProviderValue(selectedProvider.value);
-                }
-                setActiveField('apiKey');
-            }
         } else if (activeField === 'model') {
             if (filteredModels.length > 0) {
                 if (key.upArrow) {
@@ -105,12 +134,6 @@ export const useSettingsScreen = () => {
                 if (key.downArrow) {
                     setModelSelectionIndex(prev => (prev < filteredModels.length - 1 ? prev + 1 : 0));
                 }
-            }
-            if (key.return) {
-                if (filteredModels.length > 0 && filteredModels[modelSelectionIndex]) {
-                    setLocalModel(filteredModels[modelSelectionIndex]!);
-                }
-                setActiveField('provider'); // Cycle to next field
             }
         }
     }, { isActive: true });

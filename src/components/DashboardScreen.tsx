@@ -8,6 +8,7 @@ import ActionFooter from './ActionFooter';
 import ScreenLayout from './layout/ScreenLayout';
 import { DASHBOARD_FOOTER_ACTIONS, DASHBOARD_STATUS } from '../constants/dashboard.constants';
 import { TRANSACTION_STATUS_UI, FILE_CHANGE_ICONS } from '../constants/ui.constants';
+import { ClipboardService } from '../services/clipboard.service';
 
 // --- Sub-components & Helpers ---
 
@@ -136,6 +137,8 @@ const DashboardScreen = () => {
         expandedTransactionId,
         contextInfo,
         newTransactionIds,
+        gitStatus,
+        gitError,
     } = useDashboardScreen({
         layoutConfig: UI_CONFIG.layout.dashboard,
     });
@@ -143,11 +146,32 @@ const DashboardScreen = () => {
     const renderStatusBar = () => {
         let statusText: string;
         let statusIcon: React.ReactNode;
+        let statusColor: string;
         switch (status) {
-            case DASHBOARD_STATUS.LISTENING: statusText = 'LISTENING'; statusIcon = <Text color="green">●</Text>; break;
-            case DASHBOARD_STATUS.PAUSED: statusText = 'PAUSED'; statusIcon = <Text color="yellow">||</Text>; break;
-            case DASHBOARD_STATUS.APPROVING: statusText = 'APPROVING...'; statusIcon = <Text color="cyan"><Spinner type="dots"/></Text>; break;
-            default: statusText = 'LISTENING'; statusIcon = <Text color="green">●</Text>; //
+            case DASHBOARD_STATUS.LISTENING:
+                statusText = 'LISTENING';
+                statusIcon = <Text color="green">●</Text>;
+                statusColor = 'green';
+                break;
+            case DASHBOARD_STATUS.PAUSED:
+                statusText = 'PAUSED';
+                statusIcon = <Text color="yellow">||</Text>;
+                statusColor = 'yellow';
+                break;
+            case DASHBOARD_STATUS.APPROVING:
+                statusText = 'APPROVING...';
+                statusIcon = <Text color="cyan"><Spinner type="dots"/></Text>;
+                statusColor = 'cyan';
+                break;
+            case DASHBOARD_STATUS.CONFIRM_APPROVE:
+                statusText = 'CONFIRM APPROVE';
+                statusIcon = <Text color="yellow">⚠</Text>;
+                statusColor = 'yellow';
+                break;
+            default:
+                statusText = 'LISTENING';
+                statusIcon = <Text color="green">●</Text>;
+                statusColor = 'green';
         }
 
         let approvalStr: React.ReactNode = String(pendingApprovals).padStart(2, '0');
@@ -157,11 +181,23 @@ const DashboardScreen = () => {
         if (status === DASHBOARD_STATUS.CONFIRM_APPROVE) {
             approvalStr = <Text bold color="yellow">┌ {approvalStr} ┐</Text>;
         }
-        
+
+        // Get real-time clipboard watcher status
+        const isClipboardActive = ClipboardService.isWatcherActive();
+
         return (
-            <Text>
-                STATUS: {statusIcon} {statusText} · APPROVALS: {approvalStr} · COMMITS: {commitStr}
-            </Text>
+            <Box flexDirection="column">
+                <Text>
+                    STATUS: {statusIcon} {statusText} · APPROVALS: {approvalStr} · COMMITS: {commitStr}
+                </Text>
+                <Text color="gray">
+                    CLIPBOARD: {status === DASHBOARD_STATUS.LISTENING ? <Text color="green">ACTIVE</Text> : <Text color="red">INACTIVE</Text>}
+                    {gitStatus.isGitRepo && gitStatus.branch && (
+                        <Text> · GIT: {gitStatus.branch} {gitStatus.isClean ? <Text color="green">●</Text> : <Text color="yellow">⚠</Text>}</Text>
+                    )}
+                    {gitError && <Text color="red"> · GIT ERROR: {gitError}</Text>}
+                </Text>
+            </Box>
         );
     };
 

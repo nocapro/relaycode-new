@@ -9,8 +9,9 @@ import { parseLLMResponse } from 'relaycode-core';
 import { TransactionService } from './transaction.service';
 import { getErrorMessage } from '../utils/errors';
 
-let watcherInterval: NodeJS.Timeout | null = null;
+let watcherInterval: ReturnType<typeof setInterval> | null = null;
 let lastContent = '';
+let isWatcherActive = false;
 
 const copySystemPrompt = async (projectId?: string | null) => {
     try {
@@ -48,6 +49,12 @@ const processCurrentClipboard = async () => {
             await processClipboardContent(content);
         } else {
             LoggerService.debug('Manual clipboard processing triggered, but clipboard is empty.');
+            useNotificationStore.getState().actions.show({
+                type: 'info',
+                title: 'Clipboard Empty',
+                message: 'No content found in clipboard.',
+                duration: 2,
+            });
         }
     } catch (error) {
         const errorMessage = getErrorMessage(error);
@@ -129,6 +136,8 @@ const stopWatcher = () => {
     if (watcherInterval) {
         clearInterval(watcherInterval);
         watcherInterval = null;
+        isWatcherActive = false;
+        lastContent = ''; // Reset content tracking
         LoggerService.info('Clipboard watcher stopped.');
     }
 };
@@ -137,29 +146,115 @@ const startWatcher = () => {
     if (watcherInterval) {
         return; // Already running
     }
+
     const { config } = useConfigStore.getState();
-    const pollInterval = config?.watcher.clipboardPollInterval ?? 2000;
+    if (!config) {
+        LoggerService.warn('Cannot start clipboard watcher: configuration not loaded.');
+        return;
+    }
 
-    const checkClipboard = async () => {
-        try {
-            const content = await clipboardy.read();
-            if (content && content.trim() !== '' && content !== lastContent) {
-                lastContent = content;
-                await processClipboardContent(content);
-            }
-        } catch (error) {
-            // This can be noisy if another app has clipboard locked.
-            // We'll log it as a debug message to avoid spamming the user.
-            LoggerService.debug(`Could not read from clipboard: ${getErrorMessage(error)}`);
+    // Test clipboard access before starting
+    testClipboardAccess().then(hasAccess => {
+        if (!hasAccess) {
+            // testClipboardAccess already shows the detailed notification with instructions
+            LoggerService.error('Cannot start clipboard watcher: clipboard access denied or unavailable.');
+            return;
         }
-    };
 
-    // check immediately, then start interval
-    checkClipboard().catch(() => { /* ignore */ });
-    watcherInterval = setInterval(checkClipboard, pollInterval);
-    LoggerService.info(`Clipboard watcher started (polling every ${pollInterval}ms).`);
+        const pollInterval = config?.watcher?.clipboardPollInterval ?? 2000;
+
+        const checkClipboard = async () => {
+            try {
+                const content = await clipboardy.read();
+                if (content && content.trim() !== '' && content !== lastContent) {
+                    lastContent = content;
+                    await processClipboardContent(content);
+                }
+            } catch (error) {
+                // This can be noisy if another app has clipboard locked.
+                // We'll log it as a debug message to avoid spamming the user.
+                LoggerService.debug(`Could not read from clipboard: ${getErrorMessage(error)}`);
+            }
+        };
+
+        try {
+            // Check immediately, then start interval
+            checkClipboard().catch(() => { /* ignore */ });
+            watcherInterval = setInterval(checkClipboard, pollInterval);
+            isWatcherActive = true;
+            LoggerService.info(`Clipboard watcher started (polling every ${pollInterval}ms).`);
+        } catch (error) {
+            LoggerService.error(`Failed to start clipboard watcher: ${getErrorMessage(error)}`);
+        }
+    }).catch(error => {
+        LoggerService.error(`Failed to test clipboard access: ${getErrorMessage(error)}`);
+    });
 };
 
+const testClipboardAccess = async (): Promise<boolean> => {
+    try {
+        await clipboardy.read();
+        return true;
+    } catch (error) {
+        const errorMessage = getErrorMessage(error);
+        LoggerService.error(`Clipboard access test failed: ${errorMessage}`);
+
+        // Provide platform-specific installation instructions
+        let installCommand = '';
+        let platformInstructions = '';
+
+        if (process.platform === 'linux') {
+            // Check if we can detect the package manager
+            try {
+                const { execSync } = require('child_process');
+                try {
+                    execSync('which apt', { stdio: 'ignore' });
+                    installCommand = 'sudo apt install xsel';
+                    platformInstructions = 'On Debian/Ubuntu systems:';
+                } catch {
+                    try {
+                        execSync('which yum', { stdio: 'ignore' });
+                        installCommand = 'sudo yum install xsel';
+                        platformInstructions = 'On RHEL/CentOS systems:';
+                    } catch {
+                        try {
+                            execSync('which dnf', { stdio: 'ignore' });
+                            installCommand = 'sudo dnf install xsel';
+                            platformInstructions = 'On Fedora systems:';
+                        } catch {
+                            try {
+                                execSync('which pacman', { stdio: 'ignore' });
+                                installCommand = 'sudo pacman -S xsel';
+                                platformInstructions = 'On Arch Linux systems:';
+                            } catch {
+                                installCommand = 'sudo apt install xsel';
+                                platformInstructions = 'Try installing xsel with your package manager:';
+                            }
+                        }
+                    }
+                }
+            } catch {
+                installCommand = 'sudo apt install xsel';
+                platformInstructions = 'On Linux systems:';
+            }
+        } else if (process.platform === 'win32') {
+            platformInstructions = 'On Windows systems:';
+            installCommand = 'Install Windows Terminal or ensure clipboard access is not blocked by security software';
+        } else if (process.platform === 'darwin') {
+            platformInstructions = 'On macOS systems:';
+            installCommand = 'The clipboard should work automatically. Check if any security software is blocking clipboard access.';
+        }
+
+        useNotificationStore.getState().actions.show({
+            type: 'error',
+            title: 'Clipboard Setup Required',
+            message: `Clipboard access requires additional setup.\n\n${platformInstructions}\n${installCommand}\n\nAfter installation, restart the application.`,
+            duration: 10, // Longer duration for setup instructions
+        });
+
+        return false;
+    }
+};
 
 export const ClipboardService = {
     processClipboardContent,
@@ -167,4 +262,6 @@ export const ClipboardService = {
     copySystemPrompt,
     startWatcher,
     stopWatcher,
+    isWatcherActive: () => isWatcherActive,
+    testClipboardAccess,
 };

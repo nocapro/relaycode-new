@@ -250,16 +250,108 @@ export const useReviewScreen = () => {
     const handleScriptOutputInput = (input: string, _key: Key): void => {
         if (input.toLowerCase() === 'j') navigateScriptErrorDown();
         if (input.toLowerCase() === 'k') navigateScriptErrorUp();
-        if (input.toLowerCase() === 'c') { // TODO: this copy logic is not great.
+        if (input.toLowerCase() === 'c') {
             const currentItem = navigableItems[selectedItemIndex];
             const selectedScript = currentItem?.type === 'script' ? scripts.find(s => s.command === currentItem.id) : undefined;
             if (selectedScript) {
-                useNotificationStore.getState().actions.show({
-                    type: 'success',
-                    title: 'Copied to Clipboard',
-                    message: `Copied script output for: ${selectedScript.command}`,
-                });
+                try {
+                    // Import clipboardy dynamically to avoid issues
+                    import('clipboardy').then(clipboardy => {
+                        clipboardy.write(selectedScript.output || '');
+                        useNotificationStore.getState().actions.show({
+                            type: 'success',
+                            title: 'Copied to Clipboard',
+                            message: `Script output copied: ${selectedScript.command}`,
+                            duration: 3,
+                        });
+                    }).catch(error => {
+                        useNotificationStore.getState().actions.show({
+                            type: 'error',
+                            title: 'Copy Failed',
+                            message: 'Could not access clipboard',
+                            duration: 5,
+                        });
+                        console.error('Clipboard copy failed:', error);
+                    });
+                } catch (error) {
+                    useNotificationStore.getState().actions.show({
+                        type: 'error',
+                        title: 'Copy Failed',
+                        message: 'Could not access clipboard',
+                        duration: 5,
+                    });
+                    console.error('Clipboard copy failed:', error);
+                }
             }
+        }
+    };
+
+    // Enhanced copy functionality for different content types
+    const copyCurrentContent = async () => {
+        if (!transaction) return;
+
+        const currentItem = navigableItems[selectedItemIndex];
+        let contentToCopy = '';
+        let contentType = '';
+
+        switch (bodyView) {
+            case REVIEW_BODY_VIEWS.COMMIT_MESSAGE:
+                contentToCopy = transaction.message;
+                contentType = 'Commit Message';
+                break;
+            case REVIEW_BODY_VIEWS.PROMPT:
+                contentToCopy = transaction.prompt || '';
+                contentType = 'Prompt';
+                break;
+            case REVIEW_BODY_VIEWS.REASONING:
+                contentToCopy = transaction.reasoning || '';
+                contentType = 'Reasoning';
+                break;
+            case REVIEW_BODY_VIEWS.DIFF:
+                if (currentItem?.type === 'file') {
+                    const selectedFile = files.find(f => f.id === currentItem.id);
+                    contentToCopy = selectedFile?.diff || '';
+                    contentType = `Diff: ${selectedFile?.path || 'Unknown file'}`;
+                }
+                break;
+            case REVIEW_BODY_VIEWS.SCRIPT_OUTPUT:
+                if (currentItem?.type === 'script') {
+                    const selectedScript = scripts.find(s => s.command === currentItem.id);
+                    contentToCopy = selectedScript?.output || '';
+                    contentType = `Script Output: ${selectedScript?.command || 'Unknown script'}`;
+                }
+                break;
+            default:
+                return; // No content to copy for this view
+        }
+
+        if (!contentToCopy.trim()) {
+            useNotificationStore.getState().actions.show({
+                type: 'warning',
+                title: 'No Content',
+                message: `No content available to copy for ${contentType}`,
+                duration: 3,
+            });
+            return;
+        }
+
+        try {
+            const clipboardy = await import('clipboardy');
+            await clipboardy.write(contentToCopy);
+            useNotificationStore.getState().actions.show({
+                type: 'success',
+                title: 'Copied to Clipboard',
+                message: `${contentType} copied successfully`,
+                duration: 3,
+            });
+        } catch (error) {
+            useNotificationStore.getState().actions.show({
+                type: 'error',
+                title: 'Copy Failed',
+                message: 'Could not access clipboard',
+                duration: 5,
+            });
+            console.error('Clipboard copy failed:', error);
         }
     };
 
@@ -337,7 +429,11 @@ export const useReviewScreen = () => {
         }
 
         if (input.toLowerCase() === 'c') {
-            openCopyMode();
+            if (bodyView === REVIEW_BODY_VIEWS.NONE) {
+                openCopyMode();
+            } else {
+                copyCurrentContent();
+            }
         }
 
         if (input.toLowerCase() === 't') {

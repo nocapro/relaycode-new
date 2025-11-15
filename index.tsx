@@ -15,7 +15,12 @@ const main = async () => {
     // Initialize stores
     await useConfigStore.getState().actions.initializeConfig();
     await useTransactionStore.getState().actions.loadTransactions();
-    ClipboardService.startWatcher();
+
+    // Start clipboard watcher after config is loaded
+    setTimeout(() => {
+        ClipboardService.startWatcher();
+    }, 100); // Small delay to ensure config is fully loaded
+
     const args = process.argv.slice(2);
 
     if (args[0] === 'debug-screen' && args[1]) {

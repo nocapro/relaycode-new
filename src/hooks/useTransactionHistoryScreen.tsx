@@ -18,7 +18,7 @@ import { formatUserError } from '../utils/errors';
 
 export const useTransactionHistoryScreen = () => {
     const store = useHistoryStore();
-    const { mode, selectedItemPath, expandedIds, filterQuery, selectedForAction, loadingPaths, actions } = store;
+    const { mode, selectedItemPath, expandedIds, filterQuery, selectedForAction, loadingPaths, actions, skipReverts } = store;
     const { showTransactionDetailScreen } = useAppStore(s => s.actions);
     const transactions = useTransactionStore(s => s.transactions);
 
@@ -94,7 +94,6 @@ export const useTransactionHistoryScreen = () => {
                 }
             } catch (error) {
                 failureCount++;
-                const errorMessage = error instanceof Error ? error.message : 'Unknown error';
                 errors.push(`Transaction ${txId.substring(0, 8)}: ${formatUserError(error)}`);
             }
         }
@@ -120,8 +119,8 @@ export const useTransactionHistoryScreen = () => {
         }
 
         // Clear selections and refresh data
-        actions.clearSelection();
-        useTransactionStore.getState().actions.loadAllTransactions();
+        actions.toggleSelection(); // This will clear selection if something is selected
+        useTransactionStore.getState().actions.loadTransactions();
     };
 
     const handleMarkAsGitCommitted = async (transactionIds: string[]) => {
@@ -164,8 +163,8 @@ export const useTransactionHistoryScreen = () => {
         }
 
         // Clear selections and refresh data
-        actions.clearSelection();
-        useTransactionStore.getState().actions.loadAllTransactions();
+        actions.toggleSelection(); // This will clear selection if something is selected
+        useTransactionStore.getState().actions.loadTransactions();
     };
 
     const handleDeleteSelected = async (transactionIds: string[]) => {
@@ -225,8 +224,8 @@ export const useTransactionHistoryScreen = () => {
         }
 
         // Clear selections and refresh data
-        actions.clearSelection();
-        useTransactionStore.getState().actions.loadAllTransactions();
+        actions.toggleSelection(); // This will clear selection if something is selected
+        useTransactionStore.getState().actions.loadTransactions();
     };
 
     const handleListInput = (input: string, key: Key): void => {
